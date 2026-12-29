@@ -774,7 +774,7 @@ func (a *App) handleAdb(w http.ResponseWriter, r *http.Request) {
 	// prepended. Commands that do not talk to a device (version, devices, the
 	// server verbs) accept the selector and ignore it, so no command needs a
 	// special case here.
-	if serial := safeToken(body.Serial); serial != "" && !adbArgsHaveSerial(args) {
+	if serial := safeSerial(body.Serial); serial != "" && !adbArgsHaveSerial(args) {
 		args = append([]string{"-s", serial}, args...)
 		label = "adb -s " + serial + " " + strings.Join(args[2:], " ")
 	}
@@ -963,15 +963,21 @@ func lookupPreset(id string) (AdbPreset, bool) {
 }
 
 // safeToken keeps a value from being pasted into a command box unexamined: it
-// is only ever used to fill {codename}/{manufacturer} in a preset.
-func safeToken(s string) string {
+// is used to fill {codename}/{manufacturer} in a preset.
+func safeToken(s string) string { return safeID(s, false) }
+
+// safeSerial also accepts ':' because wireless adb serials are host:port.
+func safeSerial(s string) string { return safeID(s, true) }
+
+func safeID(s string, allowColon bool) string {
 	s = strings.TrimSpace(s)
 	if len(s) > 64 {
 		return ""
 	}
 	for _, r := range s {
 		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+			r == '.', r == '_', r == '-', allowColon && r == ':':
 		default:
 			return ""
 		}

@@ -31,6 +31,9 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 self="$here/${BASH_SOURCE[0]##*/}"
 cd "$here"
 
+# unpack_zip: unzip when present, otherwise PowerShell's zip support.
+. "$here/../stuff/scripts/zip.sh"
+
 release=false
 for arg in "$@"; do
     case "$arg" in
@@ -381,8 +384,8 @@ install_go() {
     rm -rf "$tools_dir/_go" "$tools_dir/go"
     case "$file" in
         *.zip)
-            if ! command -v unzip >/dev/null 2>&1 || ! unzip -q "$tmp/$file" -d "$tools_dir"; then
-                echo "  Could not unpack $file (is unzip installed?)" >&2
+            if ! unpack_zip "$tmp/$file" "$tools_dir"; then
+                echo "  Could not unpack $file" >&2
                 rm -rf "$tmp"
                 return 1
             fi
@@ -424,14 +427,32 @@ export PATH="$(dirname "$go_cmd"):$PATH"
 # ---------------------------------------------------------------------------
 # Windows has no compiler of its own, and sending a fresh clone through MSYS2
 # plus pacman is a second installation just to get gcc. WinLibs publishes the
-# same MinGW-w64 build as a zip, so Git's unzip is enough and there is no
-# installer to run. It lives in stuff/tools/_mingw next to Go, with the same
-# leading underscore so `go test ./...` ignores it.
+# same MinGW-w64 build as a zip, so no installer or MSYS2 shell is needed.
+# unpack_zip uses unzip when present, otherwise PowerShell. It lives in
+# stuff/tools/_mingw next to Go, with the same leading underscore so
+# `go test ./...` ignores it.
 local_mingw="$tools_dir/_mingw"
 local_gcc="$local_mingw/bin/gcc.exe"
 
 mingw_usable() {
     [ -x "$local_gcc" ] && "$local_gcc" --version >/dev/null 2>&1
+}
+
+# MinGW-w64 passes default-manifest.o to the linker without quoting its own
+# path, so a toolchain under a folder with spaces fails every link with
+# "cannot find C:/...". The object is optional — ld supplies a default
+# manifest anyway — so move it aside when the path has a space. A clone in a
+# path without spaces is left untouched.
+mingw_fix_space_path() {
+    case "$local_mingw" in
+        *" "*) ;;
+        *) return 0 ;;
+    esac
+    local manifest
+    for manifest in "$local_mingw"/*-w64-mingw32/lib/default-manifest.o; do
+        [ -f "$manifest" ] || continue
+        mv "$manifest" "$manifest.disabled" || return 1
+    done
 }
 
 # The newest release's zip. The API can be rate-limited per IP, and a fresh
@@ -464,11 +485,6 @@ install_mingw() {
             return 1
             ;;
     esac
-    if ! command -v unzip >/dev/null 2>&1; then
-        echo "unzip is missing — reinstall Git for Windows (it bundles unzip)." >&2
-        return 1
-    fi
-
     url="$(mingw_url)"
     file="${url##*/}"
     echo "gcc was not found — downloading MinGW-w64 ($file) into stuff/tools/_mingw…"
@@ -485,7 +501,7 @@ install_mingw() {
         rm -rf "$tmp"
         return 1
     fi
-    if ! unzip -q "$tmp/$file" -d "$tmp/unpack"; then
+    if ! unpack_zip "$tmp/$file" "$tmp/unpack"; then
         echo "  Could not unpack $file" >&2
         rm -rf "$tmp"
         return 1
@@ -505,6 +521,7 @@ install_mingw() {
     rm -rf "$local_mingw"
     mv "$src" "$local_mingw" || { rm -rf "$tmp"; return 1; }
     rm -rf "$tmp"
+    mingw_fix_space_path || return 1
     if ! mingw_usable; then
         echo "  MinGW unpacked but gcc does not run from $local_gcc" >&2
         return 1
@@ -515,6 +532,7 @@ install_mingw() {
 # A copy downloaded on an earlier run is found and used again without asking
 # GitHub, the network or the user anything.
 if mingw_usable; then
+    mingw_fix_space_path || true
     export PATH="$local_mingw/bin:$PATH"
 fi
 
@@ -567,7 +585,12 @@ ldflags="-s -w"
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)
         ext=".exe"
-        if [ "$release" = "true" ]; then
+        # Only a native-window build can run without a console. A browser build
+        # keeps it, because that is where the URL is printed and Ctrl+C stops
+        # it. It also lets the launcher tell the two apart by the PE subsystem:
+        # a browser build marked windowsgui would look like a window build and
+        # never be rebuilt.
+        if [ "$release" = "true" ] && [ "$cgo" = "1" ]; then
             # No console window behind the app in a release build.
             ldflags="$ldflags -H windowsgui"
         fi

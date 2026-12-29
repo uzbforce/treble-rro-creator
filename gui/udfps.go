@@ -273,7 +273,7 @@ func (a *App) handleUDFPS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		report, log, err := a.runProbe(mode, dir, safeToken(body.Serial))
+		report, log, err := a.runProbe(mode, dir, safeSerial(body.Serial))
 		log = probeLog(fwLog(fw), toolLog, log)
 		if err != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "log": log, "firmware": fw})

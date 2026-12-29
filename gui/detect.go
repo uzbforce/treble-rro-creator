@@ -387,7 +387,7 @@ func (a *App) handleDetect(w http.ResponseWriter, r *http.Request) {
 
 		// The probe picks the only device and stops with the list when there are
 		// several; the page sends the picker's serial so it never has to guess.
-		report, log, err := a.runDetect(mode, dir, safeToken(body.Serial))
+		report, log, err := a.runDetect(mode, dir, safeSerial(body.Serial))
 		log = probeLog(fwLog(fw), toolLog, log)
 		if err != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "log": log, "firmware": fw})
@@ -410,7 +410,7 @@ func (a *App) handleDetect(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "log": probeLog(fwLog(fw), toolLog)})
 			return
 		}
-		profile, log, err := a.runPowerProfile(mode, dir, safeToken(body.Serial))
+		profile, log, err := a.runPowerProfile(mode, dir, safeSerial(body.Serial))
 		log = probeLog(fwLog(fw), toolLog, log)
 		if err != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "log": log, "firmware": fw})

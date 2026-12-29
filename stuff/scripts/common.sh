@@ -41,6 +41,9 @@ VENDOR_DIR="$SRC_DIR/vendor"
 CONFIG_FILE="$ROOT/config.env"
 CONFIG_EXAMPLE="$ROOT/config.env.example"
 
+# Zip extraction helpers, shared with gui/build.sh.
+. "$ROOT/stuff/scripts/zip.sh"
+
 # ---------------------------------------------------------------------------
 # Version
 # ---------------------------------------------------------------------------

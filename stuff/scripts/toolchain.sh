@@ -99,7 +99,7 @@ net_why() {
 # Go, Google Maven and WinLibs each publish a SHA-256 next to the file, so the
 # bytes on disk are compared with the published hash first. Google publishes no
 # hash for the legacy platform-*-r*.zip archives; those are zips with a CRC per
-# entry, which unzip checks while extracting, so a damaged one still fails.
+# entry, which the zip reader verifies while extracting, so a damaged one still fails.
 #
 # RRO_NO_CHECKSUM=1 skips the comparison, for a mirror that publishes no hash.
 
@@ -184,10 +184,6 @@ build_tools_sha1() {
 install_windows_tools() {
     mkdir -p "$TOOLS_DIR"
 
-    if ! command -v unzip >/dev/null 2>&1; then
-        err "unzip not found — reinstall Git for Windows (it bundles unzip)"
-        return 1
-    fi
     if ! command -v curl >/dev/null 2>&1; then
         err "curl not found — reinstall Git for Windows (it bundles curl)"
         return 1
@@ -230,7 +226,7 @@ install_windows_tools() {
 
     rm -rf "${TOOLS_DIR}/build-tools-win"
     mkdir -p "${TOOLS_DIR}/build-tools-win"
-    if ! unzip -q -o "$tmp_zip" -d "${TOOLS_DIR}/build-tools-win"; then
+    if ! unpack_zip "$tmp_zip" "${TOOLS_DIR}/build-tools-win"; then
         err "Failed to extract the build-tools archive"
         rm -f "$tmp_zip"
         return 1
@@ -336,7 +332,23 @@ download_platform_resources() {
     fi
 
     info "Extracting android.jar (resource table)..."
-    if ! unzip -j -o "$tmp_zip" "*/android.jar" -d "$TOOLS_DIR/" >/dev/null 2>&1; then
+    local extracted_jar=false
+    if command -v unzip >/dev/null 2>&1 && \
+       unzip -j -o "$tmp_zip" "*/android.jar" -d "$TOOLS_DIR/" >/dev/null 2>&1; then
+        extracted_jar=true
+    fi
+    if [ "$extracted_jar" != true ]; then
+        local unpack_dir="${TMPDIR:-/tmp}/platform-unpack.$$" jar=""
+        rm -rf "$unpack_dir"
+        if unpack_zip "$tmp_zip" "$unpack_dir"; then
+            jar="$(find "$unpack_dir" -type f -name android.jar -print -quit 2>/dev/null || true)"
+            if [ -n "$jar" ] && cp "$jar" "$TOOLS_DIR/android.jar"; then
+                extracted_jar=true
+            fi
+        fi
+        rm -rf "$unpack_dir"
+    fi
+    if [ "$extracted_jar" != true ]; then
         err "Could not extract android.jar from the platform archive"
         rm -f "$tmp_zip"
         return 1
@@ -621,7 +633,24 @@ download_manual_tools() {
         # the binary so stuff/tools/ stays clean. On Windows MSYS resolves the bare
         # name to the .exe, so drop both spellings first.
         rm -f "$TOOLS_DIR/aapt2" "$TOOLS_DIR/aapt2.exe"
-        ( cd "$TOOLS_DIR" && { unzip -o "$jar" "aapt2.exe" || unzip -o "$jar" "aapt2"; } 2>/dev/null )
+        local extracted_aapt2=false
+        if command -v unzip >/dev/null 2>&1 && \
+           ( cd "$TOOLS_DIR" && { unzip -o "$jar" "aapt2.exe" || unzip -o "$jar" "aapt2"; } 2>/dev/null ); then
+            extracted_aapt2=true
+        fi
+        if [ "$extracted_aapt2" != true ]; then
+            local aapt2_dir="${TMPDIR:-/tmp}/aapt2-unpack.$$" f
+            rm -rf "$aapt2_dir"
+            if unpack_zip "$jar" "$aapt2_dir"; then
+                for f in aapt2.exe aapt2; do
+                    if [ -f "$aapt2_dir/$f" ] && cp "$aapt2_dir/$f" "$TOOLS_DIR/$f"; then
+                        extracted_aapt2=true
+                        break
+                    fi
+                done
+            fi
+            rm -rf "$aapt2_dir"
+        fi
         chmod +x "$TOOLS_DIR/aapt2" 2>/dev/null || true
         rm -f "$jar"
 
@@ -652,7 +681,11 @@ download_manual_tools() {
                     rm -f "$tools_zip"
                     return 1
                 fi
-                unzip -q "$tools_zip" -d "$TOOLS_DIR/"
+                if ! unpack_zip "$tools_zip" "$TOOLS_DIR/"; then
+                    err "Could not extract the Android command-line tools"
+                    rm -f "$tools_zip"
+                    return 1
+                fi
                 rm -f "$tools_zip"
                 ok "Android command-line tools downloaded"
             fi

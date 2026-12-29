@@ -544,9 +544,9 @@
 
     <label for="set-bash">bash</label>
     <input id="set-bash" type="text" spellcheck="false" placeholder="C:\Program Files\Git\bin\bash.exe">
-    <p class="hint">
-      Git Bash on Windows. WSL's <code>bash</code> is rejected: it cannot run the
-      native Android tools.
+    <p class="hint" id="set-bash-hint">
+      Git Bash on Windows, or the system bash on Linux and WSL. Keep a WSL
+      clone in the Linux filesystem, not on a Windows drive.
     </p>
 
     <p class="error" id="set-error" hidden></p>
