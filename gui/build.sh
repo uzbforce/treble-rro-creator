@@ -372,6 +372,7 @@ install_go() {
         rm -rf "$tmp"
         return 1
     fi
+    echo "  verifying the download…"
     if ! verify_sha256 "$tmp/$file" "$(go_published_sha256 "$file")" "$file"; then
         echo "  Deleted the bad download. Re-run, or install Go from https://go.dev/dl/" >&2
         rm -rf "$tmp"
@@ -382,6 +383,7 @@ install_go() {
     # `go/` is the tarball's own top-level directory, and the old name of the
     # unpacked copy here — both must be gone before unpacking over them.
     rm -rf "$tools_dir/_go" "$tools_dir/go"
+    echo "  unpacking Go ${ver#go}…"
     case "$file" in
         *.zip)
             if ! unpack_zip "$tmp/$file" "$tools_dir"; then
@@ -495,12 +497,14 @@ install_mingw() {
         rm -rf "$tmp"
         return 1
     fi
+    echo "  verifying the download…"
     if ! verify_sha256 "$tmp/$file" \
         "$(fetch_url "${url}.sha256" 2>/dev/null | awk 'NR == 1 { print $1 }')" "$file"; then
         echo "  Deleted the bad download. Run this again to fetch it fresh." >&2
         rm -rf "$tmp"
         return 1
     fi
+    echo "  unpacking MinGW-w64…"
     if ! unpack_zip "$tmp/$file" "$tmp/unpack"; then
         echo "  Could not unpack $file" >&2
         rm -rf "$tmp"

@@ -5,6 +5,10 @@
 # It uses the .NET zip classes Windows already ships, so the launcher and the
 # build tools can install themselves on a fresh machine with no extra program.
 #
+# The per-entry loop runs in compiled C#: the same loop written in PowerShell
+# takes minutes for the Go or MinGW archives, which looks like a hang. A path
+# that escapes the destination (zip slip) stops the extraction.
+#
 # Usage:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File windows/unzipdir.ps1 `
 #       -Archive <file.zip> -Dest <directory>
@@ -29,36 +33,48 @@ $destFull = [System.IO.Path]::GetFullPath($Dest)
 if (-not (Test-Path -LiteralPath $destFull -PathType Container)) {
     New-Item -ItemType Directory -Path $destFull -Force | Out-Null
 }
-$destRoot = $destFull.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) +
-    [System.IO.Path]::DirectorySeparatorChar
 
-$zip = [System.IO.Compression.ZipFile]::OpenRead($archiveFull)
-try {
-    foreach ($entry in $zip.Entries) {
-        # Zip entry names always use '/', even on Windows. Treat a backslash as
-        # a separator too so a crafted archive cannot escape the destination.
-        $rel = $entry.FullName.Replace('\', '/')
-        if ($rel.EndsWith('/')) {
-            $dirTarget = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($destFull, $rel.Replace('/', '\')))
-            if (-not $dirTarget.StartsWith($destRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-                throw "Refusing an unsafe path in the archive: $($entry.FullName)"
-            }
-            if (-not (Test-Path -LiteralPath $dirTarget)) {
-                New-Item -ItemType Directory -Path $dirTarget -Force | Out-Null
-            }
-            continue
-        }
+$source = @'
+using System;
+using System.IO;
+using System.IO.Compression;
 
-        $target = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($destFull, $rel.Replace('/', '\')))
-        if (-not $target.StartsWith($destRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-            throw "Refusing an unsafe path in the archive: $($entry.FullName)"
+public static class RroUnzip {
+    public static void Extract(string archive, string dest) {
+        string root = Path.GetFullPath(dest)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        using (ZipArchive zip = ZipFile.OpenRead(archive)) {
+            foreach (ZipArchiveEntry entry in zip.Entries) {
+                // Zip entry names always use '/', even on Windows. Treat a
+                // backslash as a separator too so a crafted archive cannot
+                // escape the destination.
+                string rel = entry.FullName.Replace('\\', '/');
+                string target = Path.GetFullPath(
+                    Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar)));
+                if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase)) {
+                    throw new InvalidDataException(
+                        "Refusing an unsafe path in the archive: " + entry.FullName);
+                }
+                if (rel.EndsWith("/")) {
+                    Directory.CreateDirectory(target);
+                    continue;
+                }
+                string dir = Path.GetDirectoryName(target);
+                if (!string.IsNullOrEmpty(dir)) {
+                    Directory.CreateDirectory(dir);
+                }
+                entry.ExtractToFile(target, true);
+            }
         }
-        $dir = [System.IO.Path]::GetDirectoryName($target)
-        if ($dir -and -not (Test-Path -LiteralPath $dir)) {
-            New-Item -ItemType Directory -Path $dir -Force | Out-Null
-        }
-        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true)
     }
-} finally {
-    $zip.Dispose()
+}
+'@
+
+try {
+    Add-Type -TypeDefinition $source -ReferencedAssemblies System.IO.Compression, System.IO.Compression.FileSystem
+    [RroUnzip]::Extract($archiveFull, $destFull)
+} catch {
+    Write-Error $_.Exception.Message
+    exit 1
 }
