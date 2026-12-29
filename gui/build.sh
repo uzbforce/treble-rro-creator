@@ -369,13 +369,13 @@ install_go() {
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/go-download.XXXXXX")" || return 1
     if ! fetch_url "$url" "$tmp/$file"; then
         echo "  The download failed: $url" >&2
-        rm -rf "$tmp"
+        remove_later "$tmp"
         return 1
     fi
     echo "  verifying the download…"
     if ! verify_sha256 "$tmp/$file" "$(go_published_sha256 "$file")" "$file"; then
         echo "  Deleted the bad download. Re-run, or install Go from https://go.dev/dl/" >&2
-        rm -rf "$tmp"
+        remove_later "$tmp"
         return 1
     fi
 
@@ -388,19 +388,19 @@ install_go() {
         *.zip)
             if ! unpack_zip "$tmp/$file" "$tools_dir"; then
                 echo "  Could not unpack $file" >&2
-                rm -rf "$tmp"
+                remove_later "$tmp"
                 return 1
             fi
             ;;
         *)
             if ! tar -xzf "$tmp/$file" -C "$tools_dir"; then
                 echo "  Could not unpack $file" >&2
-                rm -rf "$tmp"
+                remove_later "$tmp"
                 return 1
             fi
             ;;
     esac
-    rm -rf "$tmp"
+    remove_later "$tmp"
     if [ -d "$tools_dir/go" ]; then
         mv "$tools_dir/go" "$tools_dir/_go" || return 1
     fi
@@ -494,20 +494,20 @@ install_mingw() {
     if ! fetch_url "$url" "$tmp/$file"; then
         echo "  The download failed:" >&2
         echo "  $url" >&2
-        rm -rf "$tmp"
+        remove_later "$tmp"
         return 1
     fi
     echo "  verifying the download…"
     if ! verify_sha256 "$tmp/$file" \
         "$(fetch_url "${url}.sha256" 2>/dev/null | awk 'NR == 1 { print $1 }')" "$file"; then
         echo "  Deleted the bad download. Run this again to fetch it fresh." >&2
-        rm -rf "$tmp"
+        remove_later "$tmp"
         return 1
     fi
     echo "  unpacking MinGW-w64…"
     if ! unpack_zip "$tmp/$file" "$tmp/unpack"; then
         echo "  Could not unpack $file" >&2
-        rm -rf "$tmp"
+        remove_later "$tmp"
         return 1
     fi
 
@@ -516,15 +516,15 @@ install_mingw() {
     src="$(find "$tmp/unpack" -path '*/bin/gcc.exe' -print -quit 2>/dev/null)"
     if [ -z "$src" ]; then
         echo "  $file does not contain bin/gcc.exe" >&2
-        rm -rf "$tmp"
+        remove_later "$tmp"
         return 1
     fi
     src="$(dirname "$(dirname "$src")")"
 
     mkdir -p "$tools_dir"
     rm -rf "$local_mingw"
-    mv "$src" "$local_mingw" || { rm -rf "$tmp"; return 1; }
-    rm -rf "$tmp"
+    mv "$src" "$local_mingw" || { remove_later "$tmp"; return 1; }
+    remove_later "$tmp"
     mingw_fix_space_path || return 1
     if ! mingw_usable; then
         echo "  MinGW unpacked but gcc does not run from $local_gcc" >&2

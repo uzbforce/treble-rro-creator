@@ -63,3 +63,13 @@ unpack_zip() {
     fi
     return 1
 }
+
+# remove_later PATH — delete a temporary download or extraction directory
+# without making the caller wait. On Windows an antivirus scan can hold a
+# freshly extracted archive for minutes; a synchronous removal of it stalls
+# the install after it has already finished. The delete runs detached, so the
+# install continues; a leftover file in the temp folder is harmless.
+remove_later() {
+    [ -n "${1:-}" ] && [ -e "$1" ] || return 0
+    ( rm -rf "$1" </dev/null >/dev/null 2>&1 & ) || return 0
+}
