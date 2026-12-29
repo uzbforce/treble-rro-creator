@@ -49,6 +49,22 @@ for arg in "$@"; do
     esac
 done
 
+# move_retry SRC DST — rename a freshly unpacked tree into place. On Windows
+# an antivirus scan can hold the new files open for a while, so an immediate
+# `mv` fails with "Permission denied". Retry for up to two minutes.
+move_retry() {
+    local src="$1" dst="$2" tries=60
+    while [ "$tries" -gt 0 ]; do
+        mv "$src" "$dst" 2>/dev/null && return 0
+        if [ "$tries" -eq 60 ]; then
+            echo "  the new files are still in use — waiting…" >&2
+        fi
+        sleep 2
+        tries=$((tries - 1))
+    done
+    return 1
+}
+
 # ---------------------------------------------------------------------------
 # The C deps the window needs, and who installs them
 # ---------------------------------------------------------------------------
@@ -336,7 +352,26 @@ go_platform() {
 }
 
 install_go() {
-    local platform ver file url tmp
+    local platform ver file url tmp staged
+
+    # A copy left in stuff/tools/go by an earlier run whose rename failed
+    # (Windows can hold new files open for a moment) is moved instead of
+    # downloading Go again.
+    if [ -d "$tools_dir/go" ] && [ ! -e "$tools_dir/_go" ]; then
+        staged="$tools_dir/go/bin/go"
+        case "$(uname -s)" in
+            MINGW*|MSYS*|CYGWIN*) staged="$staged.exe" ;;
+        esac
+        if go_usable "$staged"; then
+            echo "moving the unpacked Go into stuff/tools/_go…"
+            if move_retry "$tools_dir/go" "$tools_dir/_go"; then
+                echo "installed Go in stuff/tools/_go"
+                return 0
+            fi
+            echo "  The Go files are still in use (an antivirus scan?). Run this again in a minute." >&2
+            return 1
+        fi
+    fi
 
     if ! platform="$(go_platform)"; then
         echo "Go $(go_required)+ is needed, and there is no download for this platform." >&2
@@ -402,7 +437,11 @@ install_go() {
     esac
     remove_later "$tmp"
     if [ -d "$tools_dir/go" ]; then
-        mv "$tools_dir/go" "$tools_dir/_go" || return 1
+        if ! move_retry "$tools_dir/go" "$tools_dir/_go"; then
+            echo "  Could not move stuff/tools/go to stuff/tools/_go — the new files are still in use." >&2
+            echo "  Run this again in a minute." >&2
+            return 1
+        fi
     fi
 
     if ! go_usable "$local_go"; then
@@ -453,7 +492,7 @@ mingw_fix_space_path() {
     local manifest
     for manifest in "$local_mingw"/*-w64-mingw32/lib/default-manifest.o; do
         [ -f "$manifest" ] || continue
-        mv "$manifest" "$manifest.disabled" || return 1
+        move_retry "$manifest" "$manifest.disabled" || return 1
     done
 }
 
@@ -523,7 +562,12 @@ install_mingw() {
 
     mkdir -p "$tools_dir"
     rm -rf "$local_mingw"
-    mv "$src" "$local_mingw" || { remove_later "$tmp"; return 1; }
+    if ! move_retry "$src" "$local_mingw"; then
+        echo "  Could not move MinGW-w64 into stuff/tools/_mingw — the new files are still in use." >&2
+        echo "  Run this again in a minute." >&2
+        remove_later "$tmp"
+        return 1
+    fi
     remove_later "$tmp"
     mingw_fix_space_path || return 1
     if ! mingw_usable; then
