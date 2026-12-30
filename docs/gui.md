@@ -375,8 +375,9 @@ already the new ones, because they are read from disk on every run.
 ## Profiles
 
 The **Profiles** button next to **Check for updates** is for more than one phone.
-A profile saves `config.env`, module files, addons and vendor files, including
-disabled module and vendor files. **New profile** copies the active setup.
+A profile saves `config.env`, module files, addons, vendor files and
+`power_profile.xml`, including disabled files. **New profile** saves your
+current setup and opens the blank template with the bundled defaults.
 Save any open edits before switching. Switch, rename and delete are in the same dialog, and each
 row shows the codename and model so you can tell them apart. The first launch
 names and opens one for you, so nothing has to be set up first.

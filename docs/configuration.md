@@ -12,10 +12,9 @@ A clone therefore starts without one, and whichever entry point you run first
 writes it: `./build.sh` asks whether to start from the example or the
 placeholder, while `./build.sh menu` and the desktop app start straight from the
 shipped default in `stuff/templates/recoveries/config.env` (neither screen can
-show an empty file). From then on every run keeps a copy in
-`stuff/backups/config.env` — that copy is what restores it when the root one is
-missing (a re-clone, `git clean -xdf`), so your answers come back instead of the
-default.
+show an empty file). If `config.env` goes missing, the tool checks
+`stuff/profiles/<id>/backups/config.env` for the active profile, then its saved
+`config.env`. Before you create profiles, it checks `stuff/backups/config.env`.
 
 To start from the filled-in Samsung A90 5G reference instead of the placeholder:
 
@@ -47,9 +46,11 @@ navigation-bar padding, the status-bar background and the masked-out notch are
 **Building for more than one phone:** this file holds one device. Saved copies
 are profiles — `./build.sh profiles`, `p` in the terminal menu, or **Profiles**
 in the app header. Switching saves and replaces `config.env`, `src/module/`,
-`src/vendor/` and their copies in `src/.disabled/`. This includes services,
-addons and policy rules. New profiles copy the current setup. Changes after
-that stay separate, including deleted files. Use `./build.sh profiles save`
+`src/vendor/`, `src/framework/res/xml/power_profile.xml` and the disabled files
+in `src/.disabled/`. This includes services, addons and policy rules.
+The first profile keeps your current setup. Each new profile starts with the
+shipped defaults. Each profile keeps its own changes, including file deletions.
+Use `./build.sh profiles save`
 to save without switching.
 
 On upgrade, check that the current files belong to the active profile before
@@ -61,8 +62,8 @@ A few rules the tool enforces, so the list always stays usable:
 - names are unique, compared ignoring case and extra spaces — "Pixel  8" and
   "pixel 8" are the same name;
 - there is always at least one profile, and the one in use cannot be deleted;
-- a change that writes `config.env` waits for a running build to finish (the app
-  says so; on the CLI you just run it after the build exits);
+- the app blocks profile changes while a build or an ADB command runs.
+  In the terminal, wait for the command to finish before switching.
 - builds, automatic installs and cleanup use `out/<profile>/`. Renaming a profile
   moves its folder. Deleting the profile keeps its builds. Existing folders are
   not reused: a number is added if needed. Use `--zip PATH` to install an older ZIP.

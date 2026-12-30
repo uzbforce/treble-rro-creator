@@ -558,5 +558,6 @@ Reference rules: `stuff/templates/sepolicy.rule.example`.
 ./build.sh clean --all      # also config.env and device files; restores templates
 ```
 
-`clean --all` backs everything up to `stuff/backups/` first. The downloaded toolchain
+`clean --all` first saves the device backup in `stuff/profiles/<id>/backups/`.
+If you have no profiles, it uses `stuff/backups/`. The downloaded toolchain
 is kept; delete `stuff/tools/` to remove it.

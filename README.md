@@ -90,11 +90,11 @@ Everything else has a default and can be left alone.
 Two things worth knowing before the first build:
 
 - **`src/framework/res/xml/power_profile.xml` must be yours.** Until you replace it, the empty template is detected and left out of the APK rather than overwriting the GSI's battery and CPU data. See [docs/device-extraction.md](docs/device-extraction.md#power-profile-power_profilexml--mandatory).
-- **`config.env` is not tracked.** It holds one phone's settings, so a pull or a re-clone never touches them; a copy lives in `stuff/backups/config.env` and is put back when the root one is missing. **No `config.env` yet?** The first run offers the filled-in Samsung A90 5G example (`config.env.example`) or writes a placeholder that says what to edit.
+- **`config.env` is not tracked.** The tool restores a missing file from the active profile's backup in `stuff/profiles/<id>/backups/` or its saved settings. Before you use profiles, it checks `stuff/backups/config.env`. **No `config.env` yet?** The first run offers the filled-in Samsung A90 5G example (`config.env.example`) or writes a placeholder that says what to edit.
 
 ## Profiles
 
-A profile saves `config.env`, `src/module/`, `src/vendor/` and their disabled files. Switching saves your current setup and replaces those files, including custom fingerprint services. Other source files stay shared.
+A profile saves `config.env`, `src/module/`, `src/vendor/`, `src/framework/res/xml/power_profile.xml` and disabled copies of these device files. Switching saves your current setup and replaces those files, including custom fingerprint services. Other source files stay shared.
 
 Builds, automatic installs and cleanup use only `out/<profile>/`. Renaming a profile moves its folder. Deleting a profile keeps its builds. Older shared outputs are left untouched. Unsafe filename characters are replaced and a numbered suffix avoids collisions. Use `./build.sh install --zip PATH` to select a specific ZIP.
 
@@ -106,7 +106,7 @@ Builds, automatic installs and cleanup use only `out/<profile>/`. Renaming a pro
 
 The first profile takes its name from `DEVICE_MANUFACTURER` and `DEVICE_MODEL` in `config.env`, for example **Xiaomi Redmi Note 17**. It stays **Profile #1** until both values are set. This happens only once and never replaces a name you chose.
 
-**New copies all device files**, so remove unwanted services before building for another phone. Deleting an inactive profile removes its saved files too. The saved copies live in `stuff/profiles/` and are git-ignored, like `config.env` itself.
+The first profile keeps your current setup. **New profile** saves the active profile and opens the shipped defaults. Your custom services, addons and power data stay with the old profile. Deleting an inactive profile removes its saved files and backups. The saved copies live in `stuff/profiles/` and are git-ignored, like `config.env` itself.
 
 ## Wrapping an APK that already exists
 

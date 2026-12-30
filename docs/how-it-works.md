@@ -73,7 +73,8 @@ PHH and is no longer written by this tool.
 
 1. **Read `config.env`** — device identity, display values, feature flags.
 2. **Back up** the current config, module scripts and `src/vendor/` to
-   `stuff/backups/`.
+   `stuff/profiles/<id>/backups/` for the active profile. Without profiles,
+   the tool uses `stuff/backups/`.
 3. **Generate** `stuff/build/AndroidManifest.xml`,
    `stuff/build/systemui/AndroidManifest.xml`, `stuff/build/module.prop`,
    `stuff/build/Android.mk`, and the resource XML:

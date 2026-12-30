@@ -129,7 +129,7 @@ function run(cmd, opts = {}) {
 function copyRepo(dest) {
   // tar because it excludes with one flag and needs no rsync on Windows.
   const tar = run(
-    `tar -cf - --exclude=.git --exclude=out --exclude=build --exclude=stuff/tools --exclude=stuff/profiles . \
+    `tar -cf - --exclude=.git --exclude=out --exclude=build --exclude=stuff/tools --exclude=stuff/profiles --exclude=stuff/backups --exclude=./config.env . \
         | tar -C ${JSON.stringify(dest)} -xf -`,
     { cwd: root }
   );
@@ -147,7 +147,7 @@ test('a full build runs against a fake toolchain and produces the three zips',
     // and the assertions below look for out/<profile>/<overlay>-ksu.zip by pattern, but the
     // module id also ends up inside the zip, so pin it.
     const cfg = run(
-      `sed -i -e 's|^DEVICE_CODENAME=.*|DEVICE_CODENAME="zephyr"|' \
+      `cp stuff/templates/recoveries/config.env config.env && sed -i -e 's|^DEVICE_CODENAME=.*|DEVICE_CODENAME="zephyr"|' \
               -e 's|^DEVICE_MODEL=.*|DEVICE_MODEL="Redmi Note 17"|' \
               -e 's|^DEVICE_MANUFACTURER=.*|DEVICE_MANUFACTURER="Xiaomi"|' config.env`,
       { cwd: tmp }
@@ -208,6 +208,7 @@ test('a full build runs against a fake toolchain and produces the three zips',
     const isolation = run(`
       set -e
       bash build.sh profiles new 'Second phone'
+      cmp config.env stuff/templates/recoveries/config.env
       if bash build.sh install -y >install.log 2>&1; then exit 9; fi
       grep -F 'nothing to install: out/Second phone/' install.log
       bash build.sh wrap --overlay out/'Xiaomi Redmi Note 17'/apks/treble-overlay-xiaomi-zephyr.apk -y

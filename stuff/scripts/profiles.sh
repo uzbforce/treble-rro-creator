@@ -20,7 +20,7 @@
 #
 #   bash stuff/scripts/profiles.sh show        the list, for a person
 #   bash stuff/scripts/profiles.sh list        the list, tab separated
-#   bash stuff/scripts/profiles.sh new "NAME"  copy config.env, switch to it
+#   bash stuff/scripts/profiles.sh new "NAME"  start clean and switch
 #   bash stuff/scripts/profiles.sh switch p2
 #   bash stuff/scripts/profiles.sh rename p2 "Note 17"
 #   bash stuff/scripts/profiles.sh delete p3
@@ -68,6 +68,7 @@ profiles_name_file() {
 # an interrupted marker write must not leave the list pointing at nothing.
 profiles_put() {
     local dest="$1" tmp="$1.tmp.$$"
+    [ ! -d "$dest" ] || return 1
     if cat >"$tmp" 2>/dev/null && mv -f "$tmp" "$dest" 2>/dev/null; then
         return 0
     fi
@@ -252,13 +253,15 @@ profiles_identity() {
 }
 
 # Replace whole trees, never merge: a missing service is a saved choice too.
-PROFILES_TREES=(src/module src/vendor src/.disabled/module src/.disabled/vendor)
+PROFILES_TREES=(src/module src/vendor src/.disabled/module src/.disabled/vendor
+    src/framework/res/xml/power_profile.xml src/.disabled/framework/res/xml/power_profile.xml)
 
 profiles_copy_files() {
     local from="$1" to="$2" path
     mkdir -p "$to/src/.disabled" || return 1
     for path in "${PROFILES_TREES[@]}"; do
         if [ -e "$from/$path" ] || [ -L "$from/$path" ]; then
+            mkdir -p "$to/${path%/*}" || return 1
             cp -a "$from/$path" "$to/$path" || return 1
         fi
     done
@@ -267,16 +270,14 @@ profiles_copy_files() {
 # A pre-upgrade profile never owned the other phone's custom files. Keep
 # the bundled helper and vendor instructions, not scripts or vendor payloads.
 profiles_defaults() {
-    local to="$1" path
-    mkdir -p "$to/src/module" "$to/src/vendor" || return 1
-    for path in src/module/fod src/vendor/README.md; do
-        if [ -e "$ROOT/$path" ]; then
-            cp -a "$ROOT/$path" "$to/$path" || return 1
-        fi
+    local to="$1" templates="$ROOT/stuff/templates/recoveries"
+    local defaults="$templates/_profile" path
+    for path in src/module/addons.conf src/module/fod/{main.go,stub_other.go,xiaomi-fod} \
+        src/vendor/README.md src/framework/res/xml/power_profile.xml; do
+        [ -f "$defaults/$path" ] || { echo "profiles: missing default $path" >&2; return 1; }
     done
-    if [ -f "$ROOT/stuff/templates/recoveries/sepolicy.rule" ]; then
-        cp "$ROOT/stuff/templates/recoveries/sepolicy.rule" "$to/src/module/" || return 1
-    fi
+    profiles_copy_files "$defaults" "$to" || return 1
+    cp "$templates/sepolicy.rule" "$to/src/module/"
 }
 
 # Stage all copies before moving any originals. On a failed move or marker
@@ -321,6 +322,9 @@ profiles_replace() (
         profiles_copy_files "$from" "$tmp/new/files" || return 1
     fi
     for path in "${paths[@]}"; do
+        if [[ "$path" == */* ]]; then
+            mkdir -p "$tmp/old/${path%/*}" "$tmp/new/${path%/*}" "$dest/${path%/*}" || return 1
+        fi
         if [ -e "$dest/$path" ] || [ -L "$dest/$path" ]; then
             mv "$dest/$path" "$tmp/old/$path" || return 1
             moved+=("$path")
@@ -346,11 +350,22 @@ profiles_save() {
     profiles_replace "$PROFILES_DIR/$id" "$ROOT" ''
 }
 
-# Create the next profile and make it active. It starts as a copy of config.env
-# (that is the point: one device's answers, tweaked for the next), or of the
-# example on a checkout that has no config.env yet. Prints the new id.
+# Only the first profile adopts the checkout. Activate clean profiles through
+# the same rollback path as a switch.
+profiles_initialize() {
+    local id="$1" dir="$PROFILES_DIR/$1" src="$ROOT/stuff/templates/recoveries/config.env"
+    if [ "${2:-}" = initial ]; then
+        if [ -f "$ROOT/config.env" ]; then src="$ROOT/config.env"
+        elif [ -f "$ROOT/stuff/backups/config.env" ]; then src="$ROOT/stuff/backups/config.env"; fi
+        cp "$src" "$dir/config.env" && profiles_copy_files "$ROOT" "$dir/files" && profiles_set_active "$id"
+    else
+        cp "$src" "$dir/config.env" && profiles_defaults "$dir/files" && profiles_replace "$ROOT" "$dir" "$id"
+    fi
+}
+
 profiles_new_with() {
-    local name id n m src taken
+    local name id n m taken mode="${2:-}"
+    if [ -z "$mode" ] && [ -z "$(profiles_ids)" ]; then mode=initial; fi
     mkdir -p "$PROFILES_DIR" || return 1
     # The folder is claimed with mkdir, which fails when it exists: two shells
     # creating a profile at the same moment then land on p3 and p4, where a
@@ -382,16 +397,12 @@ profiles_new_with() {
         while [ -n "$(profiles_named "Profile #$m" "$id")" ]; do m=$((m + 1)); done
         name="Profile #$m"
     fi
-    src="$ROOT/config.env"
-    [ -f "$src" ] || src="$ROOT/config.env.example"
     # A half-made profile (a folder with no answers, or with no name) would show
     # up in the list as a device with nothing set and switch to an empty file, so
     # the failure of any step takes the whole folder with it.
-    if ! { if [ -f "$src" ]; then cp -f "$src" "$(profiles_cfg "$id")"; else : >"$(profiles_cfg "$id")"; fi; } \
-        || ! printf '%s\n' "$name" | profiles_put "$(profiles_name_file "$id")" \
-        || ! profiles_copy_files "$ROOT" "$PROFILES_DIR/$id/files" \
-        || ! { [ "$id" != p1 ] || [ "${2:-}" = initial ] || : > "$PROFILES_DIR/$id/name-set"; } \
-        || ! profiles_set_active "$id"; then
+    if ! printf '%s\n' "$name" | profiles_put "$(profiles_name_file "$id")" \
+        || ! { [ "$id" != p1 ] || [ "$mode" = initial ] || : > "$PROFILES_DIR/$id/name-set"; } \
+        || ! profiles_initialize "$id" "$mode"; then
         rm -rf "$PROFILES_DIR/$id"
         printf 'profiles: could not create %s\n' "$id" >&2
         return 1
@@ -471,15 +482,17 @@ profiles_switch() {
     return 0
 }
 
-# Save this one, then carry on in a copy of it.
+# Save the current device before loading the clean defaults.
 profiles_new() {
     local id
     profiles_ensure >/dev/null || return 1
-    if [ -f "$ROOT/config.env" ]; then
-        profiles_save || return 1
-    else
-        profiles_put "$ROOT/config.env" <"$(profiles_cfg "$(profiles_active)")" || return 1
+    if [ ! -f "$ROOT/config.env" ]; then
+        local current="$PROFILES_DIR/$(profiles_active)"
+        local saved="$current/backups/config.env"
+        [ -f "$saved" ] || saved="$current/config.env"
+        profiles_put "$ROOT/config.env" <"$saved" || return 1
     fi
+    profiles_save || return 1
     id="$(profiles_new_with "${1:-}")" || return 1
     printf '%s' "$id"
 }
@@ -579,7 +592,7 @@ profiles_print() {
 # The same verbs from a terminal, from a script, or through build.sh:
 #
 #   ./build.sh profiles                the list
-#   ./build.sh profiles new "Zephyr"   copy config.env and switch to the copy
+#   ./build.sh profiles new "Zephyr"   start clean and switch
 #   ./build.sh profiles switch p2      load p2 into config.env
 profiles_cli() {
     local id

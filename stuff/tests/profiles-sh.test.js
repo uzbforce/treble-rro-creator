@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -25,7 +25,8 @@ const scripts = join(root, 'stuff', 'scripts');
 function workspace() {
   const d = mkdtempSync(join(tmpdir(), 'profiles-'));
   mkdirSync(join(d, 'stuff', 'scripts'), { recursive: true });
-  for (const name of ['profiles.sh', 'config-edit.sh']) {
+  cpSync(join(root, 'stuff/templates/recoveries'), join(d, 'stuff/templates/recoveries'), { recursive: true });
+  for (const name of ['profiles.sh', 'common.sh', 'config-edit.sh', 'zip.sh']) {
     copyFileSync(join(scripts, name), join(d, 'stuff', 'scripts', name));
   }
   writeFileSync(
@@ -100,7 +101,7 @@ test('device naming avoids duplicates and does not restart when p1 is reused', (
   assert.equal(r.status, 0, r.stderr);
 });
 
-test('switching restores device files, including deletions made after cloning', () => {
+test('new profiles start clean and switches restore both power files and device files', () => {
   const r = run(workspace(), `
     set -eu
     profiles_ensure
@@ -112,9 +113,19 @@ test('switching restores device files, including deletions made after cloning', 
     echo disabled > src/.disabled/module/customize.sh
     echo first > src/module/addons.conf
     echo first > config.env
+    power=framework/res/xml/power_profile.xml
+    mkdir -p src/{,.disabled/}framework/res/xml
+    echo live > src/$power
+    echo disabled > src/.disabled/$power
     profiles_new Second
-    test -x src/module/service.sh
-    rm src/module/service.sh src/vendor/bin/hw/fingerprint src/.disabled/module/customize.sh
+    cmp config.env stuff/templates/recoveries/config.env
+    cmp src/$power stuff/templates/recoveries/_profile/src/$power
+    test ! -e src/.disabled/$power
+    test ! -e src/module/service.sh
+    test ! -e src/vendor/bin/hw/fingerprint
+    test ! -e src/.disabled/module/customize.sh
+    cmp src/module/addons.conf stuff/templates/recoveries/_profile/src/module/addons.conf
+    rm src/$power
     echo second > src/module/addons.conf
     echo second > config.env
     profiles_switch p1
@@ -123,8 +134,11 @@ test('switching restores device files, including deletions made after cloning', 
     test -f src/vendor/bin/hw/fingerprint
     test -f src/.disabled/module/customize.sh
     test "$(<src/module/addons.conf)" = first
+    test "$(<src/$power)" = live
+    test "$(<src/.disabled/$power)" = disabled
     test "$(<config.env)" = first
     profiles_switch p2
+    test ! -e src/$power
     test ! -e src/module/service.sh
     test ! -e src/vendor/bin/hw/fingerprint
     test ! -e src/.disabled/module/customize.sh
@@ -140,7 +154,9 @@ test('old config-only profiles do not inherit services; marker failure rolls bac
     mkdir -p src/module stuff/profiles/p2
     echo old > stuff/profiles/p2/config.env
     echo custom > src/module/service.sh
-    profiles_new_with First
+    profiles_new_with First initial
+    (profiles_set_active() { return 1; }; profiles_new Broken) && exit 8
+    test ! -e stuff/profiles/p3
     (profiles_set_active() { return 1; }; profiles_switch p2) && exit 9
     test "$(profiles_active)" = p1
     test -f src/module/service.sh
@@ -196,7 +212,32 @@ test('a profile whose config.env is gone is not switched to', () => {
   );
   assert.equal(r.status, 1);
   assert.match(r.stderr, /has no config\.env/);
-  assert.match(readFileSync(join(d, 'config.env'), 'utf8'), /DEVICE_CODENAME=zephyr/);
+  assert.equal(readFileSync(join(d, 'config.env'), 'utf8'), readFileSync(join(d, 'stuff/templates/recoveries/config.env'), 'utf8'));
+});
+
+test('config recovery handles missing markers and reused ids', () => {
+  const r = run(workspace(), `
+    set -eu
+    source stuff/scripts/common.sh
+    ensure_config
+    profiles_ensure
+    profiles_new Second
+    echo second > config.env
+    ensure_config
+    rm config.env
+    ensure_config
+    test "$(<config.env)" = second
+    profiles_switch p1
+    profiles_delete p2
+    profiles_new Third
+    rm config.env
+    ensure_config
+    cmp config.env stuff/templates/recoveries/config.env
+    rm config.env stuff/profiles/active
+    if seed_config; then exit 8; fi
+    test ! -e config.env
+  `);
+  assert.equal(r.status, 0, r.stderr);
 });
 
 // The marker is the only thing saying which profile config.env belongs to. When

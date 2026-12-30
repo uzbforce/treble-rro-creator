@@ -213,6 +213,8 @@ OVERLAY_VERSION_CODE=1
 # Backup helper
 # ---------------------------------------------------------------------------
 do_backup() {
+    local BACKUP_DIR
+    select_backup || return 1
     mkdir -p "$BACKUP_DIR"
     local backed_up=false
     [ -f "$CONFIG_FILE" ]              && { cp "$CONFIG_FILE" "$BACKUP_DIR/config.env";              ok "Backed up config.env";             backed_up=true; }
@@ -222,7 +224,7 @@ do_backup() {
     [ -f "$MODULE_DIR/service.sh" ]    && { cp "$MODULE_DIR/service.sh" "$BACKUP_DIR/service.sh";     ok "Backed up service.sh";         backed_up=true; }
     echo ""
     if $backed_up; then
-        info "Backup saved to stuff/backups/"
+        info "Backup saved to ${BACKUP_DIR#"$ROOT/"}/"
     else
         info "Nothing to back up"
     fi
@@ -232,9 +234,11 @@ do_backup() {
 # Load or create config
 # ---------------------------------------------------------------------------
 # config.env is not tracked (it is device data), so a re-clone or `git clean
-# -xdf` can leave the root without one. stuff/backups/ holds the user's copy;
+# -xdf` can leave the root without one. Check the active profile's backup first.
 # when there is none either, the prompt below starts a new one.
+select_backup || { err 'Restore the active profile before building.'; exit 1; }
 ensure_config || true
+
 if [ ! -f "$CONFIG_FILE" ]; then
     echo -e "\n${YELLOW}No config.env found.${NC}\n"
 
@@ -271,8 +275,7 @@ if [ ! -f "$CONFIG_FILE" ]; then
     fi
 fi
 
-# A config that was just created belongs in stuff/backups/ too, so it survives
-# the next re-clone.
+# Back up the newly created config for this device.
 ensure_config || true
 
 source "$CONFIG_FILE"

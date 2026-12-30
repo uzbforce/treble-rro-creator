@@ -937,7 +937,7 @@ menu_profiles() {
             info "No profiles yet — n makes the first one from this config.env."
         fi
         echo ""
-        ui_item n 'New'      'copy this device setup' 11
+        ui_item n 'New'      'start with blank settings' 11
         ui_item s 'Switch'   'load settings and device files' 11
         ui_item r 'Rename'   'name a profile after the phone it is for' 11
         ui_item d 'Delete'   'remove one you no longer need' 11
@@ -946,7 +946,7 @@ menu_profiles() {
         case "$MENU_ANSWER" in
             n|N)
                 echo ""
-                info "New profiles copy settings, module and vendor files. Remove services the new device does not need."
+                info "New saves this profile and opens a clean one. Your custom files stay with this phone."
                 menu_read "  name (Enter for the next Profile #) >" || continue
                 if ! id="$(profiles_new "$MENU_ANSWER")" || [ -z "$id" ]; then
                     err "Could not create the profile."

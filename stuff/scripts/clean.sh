@@ -66,7 +66,7 @@ do_backup() {
 
     echo ""
     if $backed_up; then
-        info "Backup saved to stuff/backups/"
+        info "Backup saved to ${BACKUP_DIR#"$ROOT/"}/"
     else
         info "Nothing to back up"
     fi
@@ -119,6 +119,7 @@ restore_templates() {
 # ---------------------------------------------------------------------------
 select_output lookup || exit 1
 clean_profile="$(profiles_active)"
+select_backup || exit 1
 banner "Treble Overlay — Cleanup"
 
 echo -e "  ${BOLD}Current state${NC}"
@@ -176,7 +177,7 @@ if [ "$CLEAN_ALL" = "true" ] && ! $ASSUME_YES; then
     echo "    • config.env"
     echo "    • src/module/customize.sh, service.sh, sepolicy.rule"
     echo ""
-    echo "  Everything is copied to stuff/backups/ first. config.env and sepolicy.rule are"
+    echo "  Everything is copied to ${BACKUP_DIR#"$ROOT/"}/ first. config.env and sepolicy.rule are"
     echo "  restored to the version this clone shipped with (git checkout, or the"
     echo "  bundled copy when there is no .git); module scripts are generated again"
     echo "  at build time."
@@ -233,7 +234,7 @@ if [ "$CLEAN_ALL" = "true" ]; then
     echo ""
     echo -e "  ${YELLOW}→${NC} Edit config.env for your device, then run: ./build.sh"
     echo -e "  ${YELLOW}→${NC} Vendor files are explained in docs/device-extraction.md"
-    echo -e "  ${YELLOW}→${NC} Your previous files are in stuff/backups/"
+    echo -e "  ${YELLOW}→${NC} Your previous files are in ${BACKUP_DIR#"$ROOT/"}/"
 else
     echo -e "  ${GREEN}${BOLD}Build output removed.${NC}"
     echo ""

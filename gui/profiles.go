@@ -131,10 +131,16 @@ func (a *App) handleProfilesAction(w http.ResponseWriter, r *http.Request) {
 	// A build reads config.env as it goes, and switching replaces that file under
 	// it, so the module would be named for one device and filled from another.
 	// Waiting costs nothing; the dialog says so and the button stays where it is.
+	busy := ""
 	if a.runner != nil && a.runner.Snapshot().Running {
+		busy = "a build is running"
+	} else if a.adbRunner != nil && a.adbRunner.Snapshot().Running {
+		busy = "an ADB command is running"
+	}
+	if busy != "" {
 		switch body.Action {
-		case "new", "switch", "delete", "rename":
-			writeError(w, http.StatusConflict, "a build is running \u2014 change profiles after it finishes")
+		case "new", "switch", "delete", "rename", "save":
+			writeError(w, http.StatusConflict, busy+". Wait for it to finish before changing profiles.")
 			return
 		}
 	}

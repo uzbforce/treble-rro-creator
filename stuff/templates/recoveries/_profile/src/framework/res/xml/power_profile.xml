@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Empty template — replace with the profile from YOUR stock firmware.
+
+     Until it has real entries the build leaves it out of the APK, so the GSI
+     keeps its own profile. Auto Detect tab -> Power profile, or:
+       bash stuff/scripts/device-probe.sh --power-profile
+     More: docs/device-extraction.md#power-profile-power_profilexml--mandatory
+
+     The build compiles this file into the overlay as res/xml/power_profile.xml. -->
+<device name="Android">
+</device>
