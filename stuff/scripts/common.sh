@@ -22,7 +22,11 @@
 STUFF_DIR="$ROOT/stuff"
 TOOLS_DIR="$STUFF_DIR/tools"
 BUILD_DIR="$STUFF_DIR/build"
-OUT_DIR="$ROOT/out"
+# Resolve lazily: check, doctor and dry-run must not create profile output.
+select_output() {
+    . "$ROOT/stuff/scripts/profiles.sh" || return 1
+    profiles_output "$@" || { err 'Cannot select the active profile output folder.'; return 1; }
+}
 KEYS_DIR="$STUFF_DIR/keys"
 BACKUP_DIR="$STUFF_DIR/backups"
 TEMPLATES_DIR="$STUFF_DIR/templates"

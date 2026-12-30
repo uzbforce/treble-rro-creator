@@ -7,7 +7,7 @@ package main
 // log the page already streams, so this file only checks the request and hands
 // it over. The paths come from the dialog in pick.go or a typed field, never
 // from the request being trusted to point somewhere harmless — the script only
-// reads them, and it writes nothing outside out/wrap/.
+// reads them, and it writes nothing outside out/<profile>/wrap/.
 
 import (
 	"net/http"

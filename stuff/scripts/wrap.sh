@@ -21,7 +21,7 @@
 #   -y, --yes          no questions, do not offer to install
 #   -h, --help         this help
 #
-# Output: out/wrap/<module-id>.zip — its own folder, so a test module never
+# Output: $OUT_REL/wrap/<module-id>.zip — its own folder, so a test module never
 # sits next to the release zips looking like one.
 # =============================================================================
 
@@ -186,7 +186,9 @@ wrap_module_id() {
 }
 
 module_id="$(wrap_module_id)" || exit 1
+select_output || exit 1
 out_dir="$OUT_DIR/wrap"
+[ ! -L "$out_dir" ] || { die 'wrap folder cannot be a symbolic link'; exit 1; }
 dest="$out_dir/${module_id}.zip"
 
 # ---------------------------------------------------------------------------
@@ -276,7 +278,7 @@ zip_size="$(du -sh "$dest" 2>/dev/null | cut -f1)"
 # ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
-rewrap_rel="out/wrap/$(basename "$dest")"
+rewrap_rel="$OUT_REL/wrap/$(basename "$dest")"
 ui_panel "Test module ready" \
     "Module|${module_id}" \
     "Overlay|${fw_pkg:-$fw_name}" \
@@ -306,7 +308,7 @@ if [ "$assume_yes" != true ] && [ -t 0 ] && [ -t 1 ]; then
         [ -n "$fw_pkg" ] && wrap_install_args+=(--package "$fw_pkg")
         [ -n "$su_pkg" ] && wrap_install_args+=(--package "$su_pkg")
         bash "$ROOT/stuff/scripts/install-module.sh" "${wrap_install_args[@]}" \
-            || warn "the install did not finish — the zip is in out/wrap/"
+            || warn "the install did not finish — the zip is in $OUT_REL/wrap/"
     fi
 fi
 exit 0

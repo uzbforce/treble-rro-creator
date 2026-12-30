@@ -133,7 +133,7 @@ func (a *App) handleProfilesAction(w http.ResponseWriter, r *http.Request) {
 	// Waiting costs nothing; the dialog says so and the button stays where it is.
 	if a.runner != nil && a.runner.Snapshot().Running {
 		switch body.Action {
-		case "new", "switch", "delete":
+		case "new", "switch", "delete", "rename":
 			writeError(w, http.StatusConflict, "a build is running \u2014 change profiles after it finishes")
 			return
 		}
@@ -171,6 +171,7 @@ func (a *App) handleProfilesAction(w http.ResponseWriter, r *http.Request) {
 	text := readConfig(a.Root())
 	config, _ := parseConfig(text)
 	writeJSON(w, http.StatusOK, map[string]any{
+		"out":        listOut(a.Root()),
 		"profiles":   list,
 		"active":     activeID(list),
 		"configText": text,

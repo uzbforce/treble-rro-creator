@@ -82,7 +82,7 @@ PHH and is no longer written by this tool.
    - `src/systemui/res/values/generated.xml`
 4. **Audit** every generated `type/name` against `framework-res.apk`. A name the
    target does not have is silently ignored by Android, so the build stops and
-   writes `out/<name>-overrides.txt` instead of shipping a no-op.
+   writes `out/<profile>/<name>-overrides.txt` instead of shipping a no-op.
 5. **Compile** a staged copy of the resources with `aapt2 compile` → `.flat`
    files. An empty `power_profile.xml` template is left out of the staging copy
    so it cannot erase the GSI's battery/CPU data.
@@ -181,7 +181,7 @@ one. The same applies to `src/module/customize.sh`.
 
 ## Hardware Overlay Repo output
 
-`out/<name>-hardware-overlay.zip` is not flashable. It contains AOSP-style
+`out/<profile>/<name>-hardware-overlay.zip` is not flashable. It contains AOSP-style
 sources:
 
 ```
@@ -196,7 +196,7 @@ Extract it and copy the manufacturer folder into a clone of the
 (base branch `pie`), then open the pull request from there. That makes the
 overlay part of the GSI builds instead of requiring a module.
 
-`out/<name>-hardware-overlay-test.zip` builds the same sources into a module so
+`out/<profile>/<name>-hardware-overlay-test.zip` builds the same sources into a module so
 you can verify the repo version works before submitting it.
 
 ---

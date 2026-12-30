@@ -20,7 +20,7 @@
     </div>
   </div>
   <div class="chips">
-    <button class="chip" id="chip-profiles" type="button" title="Saved config.env setups — one per device">
+    <button class="chip" id="chip-profiles" type="button" title="Saved device setups">
       <span class="dot" aria-hidden="true"></span><span class="label">Profiles</span>
     </button>
     <button class="chip" id="chip-update" type="button" title="Check for updates">
@@ -60,7 +60,7 @@
       <button class="primary" id="run" type="button" disabled>Run</button>
       <button id="stop" type="button" disabled>Stop</button>
       <span class="spacer"></span>
-      <button id="open-out" type="button">Open out/</button>
+      <button id="open-out" type="button">Open profile output</button>
       <span class="muted small" id="run-status"></span>
     </div>
 
@@ -79,9 +79,9 @@
       <summary>
         <span class="row-label">Last build</span>
         <button class="link hide-out" id="hide-out" type="button" title="Hide last build output">✕</button>
-        <span id="out-summary" class="out-summary">nothing in out/ yet</span>
+        <span id="out-summary" class="out-summary">no builds for this profile yet</span>
       </summary>
-      <div id="out" class="out-list"><span class="muted">nothing in out/ yet</span></div>
+      <div id="out" class="out-list"><span class="muted">no builds for this profile yet</span></div>
     </details>
   </section>
 
@@ -95,7 +95,7 @@
       zip, another build, or signed by hand — into a flashable test module for
       KernelSU, KSU Next, Magisk and APatch. Nothing is compiled and the
       resource tree is not read: the APKs are copied as they are. The zip lands
-      in <code>out/wrap/</code>, apart from the release builds.
+      in <code>out/&lt;profile&gt;/wrap/</code>, apart from the release builds.
     </p>
 
     <div class="card">
@@ -634,8 +634,8 @@
   <form method="dialog" id="profiles-form">
     <h2>Device profiles</h2>
     <p class="muted" id="prof-note">
-      config.env holds one phone at a time. A profile is a saved copy of it, so a
-      second device does not mean a second config.env to keep track of.
+      Each profile keeps config.env, module scripts, addons and vendor files.
+      Switching saves the current files and loads the selected device’s files.
     </p>
 
     <div class="prof-list" id="prof-list"></div>
@@ -647,7 +647,7 @@
              placeholder="name for the new profile">
       <button type="button" id="prof-new">New profile</button>
     </div>
-    <p class="hint" id="prof-new-hint">Starts as a copy of the current config.env — change the device, keep the rest.</p>
+    <p class="hint" id="prof-new-hint">New profiles copy all these files. Remove services the new device does not need.</p>
 
     <menu>
       <button type="button" id="prof-close">Done</button>

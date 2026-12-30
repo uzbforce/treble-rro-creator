@@ -46,8 +46,15 @@ navigation-bar padding, the status-bar background and the masked-out notch are
 
 **Building for more than one phone:** this file holds one device. Saved copies
 are profiles — `./build.sh profiles`, `p` in the terminal menu, or **Profiles**
-in the app header. Switching one copies it over `config.env`; nothing else
-changes.
+in the app header. Switching saves and replaces `config.env`, `src/module/`,
+`src/vendor/` and their copies in `src/.disabled/`. This includes services,
+addons and policy rules. New profiles copy the current setup. Changes after
+that stay separate, including deleted files. Use `./build.sh profiles save`
+to save without switching.
+
+On upgrade, check that the current files belong to the active profile before
+switching. Older inactive profiles only stored settings. They start without
+custom services or vendor files. Add those files back before building.
 
 A few rules the tool enforces, so the list always stays usable:
 
@@ -56,8 +63,9 @@ A few rules the tool enforces, so the list always stays usable:
 - there is always at least one profile, and the one in use cannot be deleted;
 - a change that writes `config.env` waits for a running build to finish (the app
   says so; on the CLI you just run it after the build exits);
-- `out/` is not per profile, so a switch warns when it still holds the previous
-  device's zip. Build again before installing.
+- builds, automatic installs and cleanup use `out/<profile>/`. Renaming a profile
+  moves its folder. Deleting the profile keeps its builds. Existing folders are
+  not reused: a number is added if needed. Use `--zip PATH` to install an older ZIP.
 
 The profiles themselves are `stuff/profiles/p1/…` and are git-ignored: they are
 device data, like `config.env`.
@@ -479,7 +487,7 @@ what `aapt2 link` resolves, which is how `resource not found` errors start.
 
 ## Overlay repo submission (optional)
 
-Only affects `out/<name>-hardware-overlay.zip`, the source tree you submit as a
+Only affects `out/<profile>/<name>-hardware-overlay.zip`, the source tree you submit as a
 pull request to
 [Doze-off/vendor_hardware_overlay](https://github.com/Doze-off/vendor_hardware_overlay)
 (base branch `pie`) so GSI builds ship the overlay themselves; upstream
@@ -555,7 +563,7 @@ instead of producing a module that changes nothing:
 ✗ Refusing to build a module that would silently change nothing.
 ```
 
-The full list is written to `out/<name>-overrides.txt` (`APPLIES` / `IGNORED`).
+The full list is written to `out/<profile>/<name>-overrides.txt` (`APPLIES` / `IGNORED`).
 If you intentionally target a resource added after the dictionary version, use:
 
 ```bash

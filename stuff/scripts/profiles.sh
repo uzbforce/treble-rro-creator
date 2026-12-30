@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# profiles.sh — saved config.env setups, one per device
+# profiles.sh — device settings and module/vendor files
 # =============================================================================
 # config.env holds one device: one codename, one corner radius, one match
 # property. Anyone who builds for more than one phone used to keep copies by
@@ -12,10 +12,8 @@
 #   stuff/profiles/p1/config.env  that device's answers
 #   stuff/profiles/active         "p1" — the profile config.env holds right now
 #
-# config.env at the root stays the file everything reads; a profile is a copy of
-# it. Switching saves what config.env holds into the profile it came from, then
-# copies the target over config.env, so a profile is only ever as stale as the
-# file is. Nothing else writes one.
+#   stuff/profiles/p1/files/src/  module, vendor and their disabled files
+# Switching saves the current device before replacing its build inputs.
 #
 # The terminal menu (stuff/scripts/menu.sh → 'p') and the app (gui/profiles.go)
 # both come through here, so they do the same thing to the same files.
@@ -151,17 +149,85 @@ profiles_named() {
     return 1
 }
 
-# out/ is not per profile: it keeps what the last build produced, named for that
-# device, and nothing about a switch cleans it. Installing the previous device's
-# module looks like a working phone until something reads the wrong overlay, so
-# say it once, on stderr, and carry on.
-profiles_out_note() {
-    local count
-    [ -d "$ROOT/out" ] || return 0
-    count="$(find "$ROOT/out" -maxdepth 1 -name '*.zip' 2>/dev/null | grep -c . || true)"
-    [ "${count:-0}" -gt 0 ] || return 0
-    printf 'profiles: out/ still holds the previous build (%s zip%s) — build again for this device\n' \
-        "$count" "$(if [ "$count" = 1 ]; then printf ''; else printf 's'; fi)" >&2
+# Keep the exact folder name with its profile. Only claim a new directory:
+# legacy builds and outputs of deleted profiles never belong to a new device.
+profiles_output_base() {
+    local leaf
+    leaf="$(printf '%s' "$1" | LC_ALL=C sed 's#[\\/:*?"<>|]#_#g; s/^[. ]*//; s/[. ]*$//')"
+    case "$(printf '%s' "${leaf%%.*}" | LC_ALL=C tr '[:lower:]' '[:upper:]')" in
+        ''|CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]|APKS|WRAP) leaf="_${leaf:-Profile}" ;;
+    esac
+    printf '%s' "$leaf"
+}
+
+profiles_output_leaf() {
+    local file="$PROFILES_DIR/$1/output" leaf
+    [ ! -L "$file" ] || return 1
+    [ -e "$file" ] || return 0
+    [ -f "$file" ] || return 1
+    IFS= read -r leaf < "$file" || return 1
+    printf '%s\n' "$leaf" | cmp -s - "$file" || return 1
+    [ -n "$leaf" ] && [ "$leaf" = "$(profiles_output_base "$leaf")" ] &&
+        [ ! -L "$ROOT/out/$leaf" ] || return 1
+    local dir="$ROOT/out/$leaf"
+    if [ -d "$dir" ]; then
+        [ ! -L "$dir/.profile-id" ] && [ -f "$dir/.profile-id" ] &&
+            [ "$(<"$dir/.profile-id")" = "$1" ] || return 1
+        [ ! -L "$dir/apks" ] && [ ! -L "$dir/wrap" ] || return 1
+    fi
+    printf '%s' "$leaf"
+}
+
+profiles_free_leaf() {
+    local base leaf n=1
+    base="$(profiles_output_base "$1")"
+    leaf="$base"
+    while [ -e "$ROOT/out/$leaf" ] || [ -L "$ROOT/out/$leaf" ]; do
+        n=$((n+1))
+        leaf="$base ($n)"
+    done
+    printf '%s' "$leaf"
+}
+
+profiles_output() {
+    local id leaf
+    profiles_ensure || return 1
+    id="$(profiles_active)"
+    profiles_has "$id" && [ ! -L "$ROOT/out" ] || return 1
+    leaf="$(profiles_output_leaf "$id")" || { echo 'profiles: unsafe output folder' >&2; return 1; }
+    if [ -z "$leaf" ] || [ ! -d "$ROOT/out/$leaf" ]; then
+        leaf="$(profiles_free_leaf "$(profiles_name "$id")")" || return 1
+        OUT_REL="out/$leaf"
+        OUT_DIR="$ROOT/$OUT_REL"
+        [ "${1:-}" != lookup ] || return 0
+        mkdir -p "$ROOT/out" || return 1
+        mkdir "$OUT_DIR" || return 1
+        if ! printf '%s\n' "$id" > "$OUT_DIR/.profile-id" ||
+           ! printf '%s\n' "$leaf" | profiles_put "$PROFILES_DIR/$id/output"; then
+            rm -f "$OUT_DIR/.profile-id"
+            rmdir "$OUT_DIR"
+            return 1
+        fi
+    fi
+    OUT_REL="out/$leaf"
+    OUT_DIR="$ROOT/$OUT_REL"
+}
+
+profiles_move_output() {
+    local id="$1" name="$2" old leaf
+    [ ! -L "$ROOT/out" ] || return 1
+    old="$(profiles_output_leaf "$id")" || return 1
+    [ -n "$old" ] && [ -d "$ROOT/out/$old" ] || return 0
+    leaf="$(profiles_output_base "$name")"
+    [ "$old" != "$leaf" ] || return 0
+    if [ -L "$ROOT/out/$leaf" ] || [ ! "$ROOT/out/$old" -ef "$ROOT/out/$leaf" ]; then
+        leaf="$(profiles_free_leaf "$name")" || return 1
+    fi
+    mv -T "$ROOT/out/$old" "$ROOT/out/$leaf" || return 1
+    if ! printf '%s\n' "$leaf" | profiles_put "$PROFILES_DIR/$id/output"; then
+        mv -T "$ROOT/out/$leaf" "$ROOT/out/$old"
+        return 1
+    fi
 }
 
 # Manufacturer, model and codename as that profile's config.env has them. For
@@ -185,15 +251,99 @@ profiles_identity() {
     printf '%s %s (%s)' "$manuf" "$model" "$code" | sed 's/^ *//; s/  */ /g'
 }
 
-# Fold config.env into the profile it belongs to. This is also what keeps a
-# switch from throwing away edits made since the last one.
+# Replace whole trees, never merge: a missing service is a saved choice too.
+PROFILES_TREES=(src/module src/vendor src/.disabled/module src/.disabled/vendor)
+
+profiles_copy_files() {
+    local from="$1" to="$2" path
+    mkdir -p "$to/src/.disabled" || return 1
+    for path in "${PROFILES_TREES[@]}"; do
+        if [ -e "$from/$path" ] || [ -L "$from/$path" ]; then
+            cp -a "$from/$path" "$to/$path" || return 1
+        fi
+    done
+}
+
+# A pre-upgrade profile never owned the other phone's custom files. Keep
+# the bundled helper and vendor instructions, not scripts or vendor payloads.
+profiles_defaults() {
+    local to="$1" path
+    mkdir -p "$to/src/module" "$to/src/vendor" || return 1
+    for path in src/module/fod src/vendor/README.md; do
+        if [ -e "$ROOT/$path" ]; then
+            cp -a "$ROOT/$path" "$to/$path" || return 1
+        fi
+    done
+    if [ -f "$ROOT/stuff/templates/recoveries/sepolicy.rule" ]; then
+        cp "$ROOT/stuff/templates/recoveries/sepolicy.rule" "$to/src/module/" || return 1
+    fi
+}
+
+# Stage all copies before moving any originals. On a failed move or marker
+# write, put the old paths back in reverse order. Keep orphaned work when
+# the active marker was lost instead of assigning it to the wrong phone.
+profiles_replace() (
+    local dest="$1" from="$2" id="$3" path tmp keep=false
+    local -a paths=(config.env files) moved=() installed=()
+    tmp="$(mktemp -d "$PROFILES_DIR/.switch.XXXXXXXX")" || return 1
+    finish_replace() {
+        local rc=$? i
+        if [ "$rc" != 0 ]; then
+            for path in "${installed[@]}"; do
+                mv "$dest/$path" "$tmp/new/$path" || keep=true
+            done
+            for ((i=${#moved[@]}-1; i>=0; i--)); do
+                path="${moved[i]}"
+                mv "$tmp/old/$path" "$dest/$path" || keep=true
+            done
+        fi
+        if $keep; then
+            printf 'profiles: previous files kept in %s/old\n' "$tmp" >&2
+        else
+            rm -rf "$tmp"
+        fi
+    }
+    trap finish_replace EXIT
+    mkdir -p "$tmp/new" "$tmp/old/src/.disabled" || return 1
+    cp "$from/config.env" "$tmp/new/config.env" || return 1
+    if [ -n "$id" ]; then
+        paths=(config.env "${PROFILES_TREES[@]}")
+        mkdir -p "$dest/src/.disabled" || return 1
+        if [ -d "$from/files/src" ]; then
+            profiles_copy_files "$from/files" "$tmp/new" || return 1
+        elif [ -e "$from/files" ]; then
+            printf 'profiles: damaged files in %s\n' "$id" >&2
+            return 1
+        else
+            profiles_defaults "$tmp/new" || return 1
+        fi
+    else
+        profiles_copy_files "$from" "$tmp/new/files" || return 1
+    fi
+    for path in "${paths[@]}"; do
+        if [ -e "$dest/$path" ] || [ -L "$dest/$path" ]; then
+            mv "$dest/$path" "$tmp/old/$path" || return 1
+            moved+=("$path")
+        fi
+        if [ -e "$tmp/new/$path" ] || [ -L "$tmp/new/$path" ]; then
+            mv "$tmp/new/$path" "$dest/$path" || return 1
+            installed+=("$path")
+        fi
+    done
+    if [ -n "$id" ]; then
+        if [ -z "$(profiles_active)" ]; then keep=true; fi
+        profiles_set_active "$id" || return 1
+    fi
+    return 0
+)
+
 profiles_save() {
     local id
     id="$(profiles_active)"
     [ -n "$id" ] || return 1
     [ -f "$ROOT/config.env" ] || return 1
     mkdir -p "$PROFILES_DIR/$id" || return 1
-    cat "$ROOT/config.env" | profiles_put "$(profiles_cfg "$id")"
+    profiles_replace "$PROFILES_DIR/$id" "$ROOT" ''
 }
 
 # Create the next profile and make it active. It starts as a copy of config.env
@@ -239,12 +389,30 @@ profiles_new_with() {
     # the failure of any step takes the whole folder with it.
     if ! { if [ -f "$src" ]; then cp -f "$src" "$(profiles_cfg "$id")"; else : >"$(profiles_cfg "$id")"; fi; } \
         || ! printf '%s\n' "$name" | profiles_put "$(profiles_name_file "$id")" \
+        || ! profiles_copy_files "$ROOT" "$PROFILES_DIR/$id/files" \
+        || ! { [ "$id" != p1 ] || [ "${2:-}" = initial ] || : > "$PROFILES_DIR/$id/name-set"; } \
         || ! profiles_set_active "$id"; then
         rm -rf "$PROFILES_DIR/$id"
         printf 'profiles: could not create %s\n' "$id" >&2
         return 1
     fi
     printf '%s' "$id"
+}
+
+# Wait for real device details. Never rename a user-selected name, even if
+# the user deliberately changed it back to Profile #1.
+profiles_name_default() {
+    local manufacturer model name
+    [ "$1" = p1 ] && [ ! -e "$PROFILES_DIR/p1/name-set" ] &&
+        [ "$(profiles_name p1)" = 'Profile #1' ] && [ -f "$ROOT/config.env" ] || return 0
+    manufacturer="$(profiles_clean_name "$(CFG_FILE="$ROOT/config.env" cfg_get DEVICE_MANUFACTURER)")"
+    model="$(profiles_clean_name "$(CFG_FILE="$ROOT/config.env" cfg_get DEVICE_MODEL)")"
+    [ -n "$manufacturer" ] && [ "$manufacturer" != '<manufacturer>' ] &&
+        [ -n "$model" ] && [ "$model" != '<model>' ] || return 0
+    name="$(profiles_clean_name "$manufacturer $model")"
+    if ! profiles_named "$name" p1 >/dev/null; then
+        profiles_rename p1 "$name" || return 0
+    fi
 }
 
 # A checkout that has never seen a profile gets Profile #1 from whatever
@@ -256,25 +424,28 @@ profiles_new_with() {
 # next switch saves config.env into the profile it is active for, so a wrong
 # guess overwrites the other device's saved answers.
 profiles_ensure() {
-    local id
+    local id match=''
     id="$(profiles_active)"
-    [ -n "$id" ] && return 0
+    if [ -n "$id" ]; then profiles_name_default "$id"; return $?; fi
     if [ -d "$PROFILES_DIR" ]; then
         if [ -f "$ROOT/config.env" ]; then
             for id in $(profiles_ids); do
                 if cmp -s "$ROOT/config.env" "$(profiles_cfg "$id")"; then
-                    profiles_set_active "$id"
-                    return $?
+                    # Copies can have identical settings but different services.
+                    if [ -n "$match" ]; then match=''; break; fi
+                    match="$id"
                 fi
             done
         fi
+        if [ -n "$match" ]; then profiles_set_active "$match" && profiles_name_default "$match"; return $?; fi
         if [ -n "$(profiles_ids | head -n 1)" ]; then
             printf 'profiles: no profile is active — the marker was lost.\n' >&2
             printf 'profiles: `profiles switch <id>` to say which one config.env belongs to.\n' >&2
             return 1
         fi
     fi
-    [ -n "$(profiles_new_with '')" ]
+    id="$(profiles_new_with '' initial)" || return 1
+    profiles_name_default "$id"
 }
 
 # Keep what config.env holds, then load that profile into it.
@@ -290,19 +461,26 @@ profiles_switch() {
         printf 'profiles: %s has no config.env — that folder is damaged; delete it or save over it\n' "$id" >&2
         return 1
     fi
-    profiles_save >/dev/null 2>&1 || true
-    cat "$src" | profiles_put "$ROOT/config.env" || return 1
-    profiles_set_active "$id" || return 1
-    profiles_out_note
+    if [ -n "$(profiles_active)" ] && [ -f "$ROOT/config.env" ]; then
+        profiles_save || { printf 'profiles: could not save current device\n' >&2; return 1; }
+    elif [ -n "$(profiles_active)" ]; then
+        printf 'profiles: restore the missing config.env before switching\n' >&2
+        return 1
+    fi
+    profiles_replace "$ROOT" "$PROFILES_DIR/$id" "$id" || return 1
     return 0
 }
 
 # Save this one, then carry on in a copy of it.
 profiles_new() {
     local id
-    profiles_ensure >/dev/null || true
+    profiles_ensure >/dev/null || return 1
+    if [ -f "$ROOT/config.env" ]; then
+        profiles_save || return 1
+    else
+        profiles_put "$ROOT/config.env" <"$(profiles_cfg "$(profiles_active)")" || return 1
+    fi
     id="$(profiles_new_with "${1:-}")" || return 1
-    profiles_switch "$id" || return 1
     printf '%s' "$id"
 }
 
@@ -319,7 +497,15 @@ profiles_rename() {
         printf 'profiles: "%s" is already taken by p%s\n' "$name" "${taken#p}" >&2
         return 1
     fi
-    printf '%s\n' "$name" | profiles_put "$(profiles_name_file "$id")"
+    local previous
+    previous="$(profiles_name "$id")"
+    printf '%s\n' "$name" | profiles_put "$(profiles_name_file "$id")" || return 1
+    if ! profiles_move_output "$id" "$name"; then
+        printf '%s\n' "$previous" | profiles_put "$(profiles_name_file "$id")"
+        echo 'profiles: cannot rename the output folder' >&2
+        return 1
+    fi
+    if [ "$id" = p1 ]; then : > "$PROFILES_DIR/$id/name-set"; fi
 }
 
 # The profile in use is not deletable: config.env would be left belonging to
@@ -401,6 +587,7 @@ profiles_cli() {
         show|'') profiles_print ;;
         list) profiles_list ;;
         active) profiles_active ;;
+        output) profiles_output && printf '%s\n' "$OUT_REL" ;;
         save) profiles_save ;;
         switch|use)
             id="${2:-}"

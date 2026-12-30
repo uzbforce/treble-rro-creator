@@ -18,8 +18,8 @@ This project already builds that source tree:
 
 | File | What it is |
 |---|---|
-| `out/<name>-hardware-overlay.zip` | The exact folders to copy into the repo |
-| `out/<name>-hardware-overlay-test.zip` | A flashable module with the APKs that tree builds |
+| `out/<profile>/<name>-hardware-overlay.zip` | The exact folders to copy into the repo |
+| `out/<profile>/<name>-hardware-overlay-test.zip` | A flashable module with the APKs that tree builds |
 | `_submission/HOW-TO-SUBMIT.md` (inside the zip) | The same steps, with this device's values filled in |
 
 Preview without building:
@@ -226,7 +226,7 @@ The module keeps them, so the device looks the same either way.
 
 ### 1. Test it first
 
-Flash `out/<name>-hardware-overlay-test.zip`, reboot:
+Flash `out/<profile>/<name>-hardware-overlay-test.zip`, reboot:
 
 ```bash
 adb shell cmd overlay list --user 0 | grep me.phh.treble.overlay
@@ -254,7 +254,7 @@ git checkout -b pie origin/pie     # merged PRs use this branch name
 
 ### 3. Copy the folders
 
-Unzip `out/<name>-hardware-overlay.zip` into the clone root: `Brand/Model/`,
+Unzip `out/<profile>/<name>-hardware-overlay.zip` into the clone root: `Brand/Model/`,
 `Brand/Model-SystemUI/`. Keep the names exactly as they are in the zip — they
 came from `DEVICE_MANUFACTURER`/`DEVICE_CODENAME`. Do not copy any other file,
 and delete `_submission/`: it is notes, not overlay source.
@@ -330,7 +330,7 @@ Values come from the stock product overlay (`product/overlay/…apk`), diffed
 against the GSI defaults, so only the resources that actually differ are
 included.
 
-Verified with the test module from out/…-hardware-overlay-test.zip:
+Verified with the test module from out/<profile>/…-hardware-overlay-test.zip:
 `adb shell cmd overlay lookup me.phh.treble.overlay.<brand>.<model> android:dimen/rounded_corner_radius`
 → `<value>`
 ```

@@ -347,7 +347,15 @@ func (a *App) handleOpen(w http.ResponseWriter, r *http.Request) {
 	var path string
 	switch body.Target {
 	case "out":
-		path = filepath.Join(root, "out")
+		if _, err := a.profilesRun("output"); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		path = profileOutput(root)
+		if path == "" {
+			writeError(w, http.StatusBadRequest, "no active output folder")
+			return
+		}
 	case "root":
 		path = root
 	case "config":
@@ -359,12 +367,6 @@ func (a *App) handleOpen(w http.ResponseWriter, r *http.Request) {
 	if !dirExists(root) {
 		writeError(w, http.StatusBadRequest, "no clone selected")
 		return
-	}
-	if body.Target == "out" {
-		if err := os.MkdirAll(path, 0o755); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
 	}
 	if err := openPath(path); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

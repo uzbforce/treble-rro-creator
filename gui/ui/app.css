@@ -1390,22 +1390,37 @@ button.danger:hover:not(:disabled) { background: var(--bad-soft); color: var(--b
   to { opacity: 1; transform: none; }
 }
 dialog[open] { animation: dialog-in .3s cubic-bezier(.22, 1, .36, 1) backwards; }
-/* Opened from a control: the dialog starts as a small card sitting on the
-   button that was clicked and travels to the middle of the window. The start
-   offset and scale are measured by openDialog() in app.js; the fallbacks keep
-   this a centred fade when a dialog has no button behind it.
-   The move takes long enough to read as travel and eases out over most of it,
-   so it decelerates into the middle instead of stopping there. It also fades
-   and grows together, which hides the last few pixels of any curve kink. */
-@keyframes dialog-fly {
-  from {
-    opacity: 0;
-    transform: translate(var(--from-x, 0px), var(--from-y, 0px)) scale(var(--from-s, .7));
-  }
-  60% { opacity: 1; }
-  to { opacity: 1; transform: translate(0, 0) scale(1); }
+/* Reveal the full-size form through a rounded rectangle the size of the
+   button. Percentage insets track the card as async content arrives. */
+.chip.in-dialog { opacity: 0; }
+dialog.from-control {
+  --button-shape: inset(calc(50% - var(--half-h)) calc(50% - var(--half-w)) round var(--from-radius));
+  --card-shape: inset(0 round 14px);
+  --button-position: translate(var(--from-x), var(--from-y));
+  --travel: .48s cubic-bezier(.34, .02, .16, 1);
 }
-dialog[open].from-control { animation: dialog-fly .46s cubic-bezier(.19, 1, .22, 1) backwards; }
+dialog .dialog-face {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: calc(2 * var(--half-w));
+  height: calc(2 * var(--half-h));
+  pointer-events: none;
+  animation: button-face var(--travel) both;
+}
+@keyframes button-face { 0%, 8% { opacity: 1; } 35%, 100% { opacity: 0; } }
+@keyframes dialog-content { 0%, 25% { opacity: 0; } 85%, 100% { opacity: 1; } }
+@keyframes dialog-fly {
+  from { transform: var(--button-position); clip-path: var(--button-shape); }
+  to { transform: translate(0, 0); clip-path: var(--card-shape); }
+}
+dialog[open].from-control { animation: dialog-fly var(--travel) backwards; }
+dialog.from-control > form { animation: dialog-content var(--travel) both; }
+@keyframes return-face { from, 65% { opacity: 0; } to { opacity: 1; } }
+@keyframes hide-content { from { opacity: 1; } 65%, to { opacity: 0; } }
+dialog.from-control.is-closing > form { animation: hide-content .26s both; }
+dialog.from-control.is-closing .dialog-face { animation: return-face .26s both; }
 
 /* Leaving is the same trip backwards: to the button that opened it, or a small
    step back and fade for a dialog with no button behind it. closeDialog() in
@@ -1414,13 +1429,11 @@ dialog[open].from-control { animation: dialog-fly .46s cubic-bezier(.19, 1, .22,
   to { opacity: 0; transform: translateY(-6px) scale(.97); }
 }
 @keyframes dialog-out-fly {
-  to {
-    opacity: 0;
-    transform: translate(var(--from-x, 0px), var(--from-y, 0px)) scale(var(--from-s, .96));
-  }
+  from { transform: translate(0, 0); clip-path: var(--card-shape); }
+  to { transform: var(--button-position); clip-path: var(--button-shape); }
 }
 dialog[open].is-closing { animation: dialog-out .2s cubic-bezier(.4, 0, 1, 1) forwards; }
-dialog[open].is-closing.from-control { animation: dialog-out-fly .26s cubic-bezier(.55, .06, .68, .19) forwards; }
+dialog[open].is-closing.from-control { animation: dialog-out-fly .26s cubic-bezier(.48, 0, .52, 1) forwards; }
 
 @keyframes backdrop-in { from { opacity: 0; backdrop-filter: blur(0); } }
 @keyframes backdrop-out { to { opacity: 0; backdrop-filter: blur(0); } }

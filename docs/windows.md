@@ -130,7 +130,7 @@ PowerShell profile may have a conflicting alias; use `cmd /c build.cmd`.
 
 | Want to remove | Delete |
 |---|---|
-| Build output and APKs | `build.cmd clean` (or delete `stuff/build/` and `out/`) |
+| Build output and APKs | `build.cmd clean` (or delete `stuff/build/` and `out/<profile>/`) |
 | The downloaded toolchain | delete `stuff/tools/` |
 | Everything, start over | `build.cmd clean --all` |
 

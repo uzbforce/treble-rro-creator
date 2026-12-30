@@ -50,6 +50,8 @@ function markdownFiles(dir, acc = []) {
     if (entry.name === "node_modules" || entry.name.startsWith(".") ||
         entry.name.startsWith("_") || entry.name === "build" || entry.name === "out") continue;
     const full = path.join(dir, entry.name);
+    // Profile snapshots copy vendor files, not the surrounding documentation tree.
+    if (full === path.join(ROOT, "stuff", "profiles")) continue;
     if (entry.isDirectory()) markdownFiles(full, acc);
     else if (/\.md$/i.test(entry.name)) acc.push(full);
   }

@@ -40,7 +40,7 @@ build.cmd           :: Windows               → terminal menu
 
 1. `2` config.env — fill in codename, manufacturer, model, corner radius, status bar height.
 2. `5` Auto Detect, `6` UDFPS, `7` Match property — read those numbers off the phone instead of guessing.
-3. `1` → `2` Build. The module lands in `out/`.
+3. `1` → `2` Build. The module lands in `out/<profile>/`.
 
 The first run installs what is missing: aapt2, zipalign, apksigner, Java and the `framework-res.apk` resource dictionary. Later runs skip straight to the menu.
 
@@ -94,7 +94,9 @@ Two things worth knowing before the first build:
 
 ## Profiles
 
-`config.env` holds **one phone**. A profile is a named copy of it, so a second device does not mean `config.env.a90` next to `config.env.zephyr` and a guess at which is which. Switch profiles and `config.env` becomes that device's answers — same file, same build.
+A profile saves `config.env`, `src/module/`, `src/vendor/` and their disabled files. Switching saves your current setup and replaces those files, including custom fingerprint services. Other source files stay shared.
+
+Builds, automatic installs and cleanup use only `out/<profile>/`. Renaming a profile moves its folder. Deleting a profile keeps its builds. Older shared outputs are left untouched. Unsafe filename characters are replaced and a numbered suffix avoids collisions. Use `./build.sh install --zip PATH` to select a specific ZIP.
 
 | Where | How |
 |---|---|
@@ -102,14 +104,16 @@ Two things worth knowing before the first build:
 | Terminal menu | `p` Profiles |
 | Command line | `./build.sh profiles` (list), `profiles new "Name"`, `profiles switch p2`, `profiles rename p2 "Name"`, `profiles delete p3` |
 
-The first look creates **Profile #1** from the current `config.env`; a new one starts as a copy of it. Deleting is refused for the profile in use, since `config.env` would then belong to nothing. The saved copies live in `stuff/profiles/` and are git-ignored, like `config.env` itself.
+The first profile takes its name from `DEVICE_MANUFACTURER` and `DEVICE_MODEL` in `config.env`, for example **Xiaomi Redmi Note 17**. It stays **Profile #1** until both values are set. This happens only once and never replaces a name you chose.
+
+**New copies all device files**, so remove unwanted services before building for another phone. Deleting an inactive profile removes its saved files too. The saved copies live in `stuff/profiles/` and are git-ignored, like `config.env` itself.
 
 ## Wrapping an APK that already exists
 
 `wrap` packs an overlay APK that was built somewhere else — a repo zip, another
 builder's output, a hand-signed APK — into a flashable test module. Nothing is
 compiled, and one APK (framework) or two (framework + SystemUI) are both fine.
-The zip goes to `out/wrap/`, apart from the release builds.
+The zip goes to `out/<profile>/wrap/`, apart from the release builds.
 
 ```bash
 ./build.sh wrap --overlay overlay.apk
@@ -132,9 +136,9 @@ flashing names the right overlays.
 | `./build.sh check` | Validate `config.env`, build nothing |
 | `./build.sh --dry-run` | Print every resource the config emits, build nothing |
 | `./build.sh install` | Copy the newest zip to the phone, install it, reboot, verify it is live |
-| `./build.sh wrap` | Pack an overlay APK you already have (optionally a SystemUI one) into `out/wrap/` |
+| `./build.sh wrap` | Pack an overlay APK you already have (optionally a SystemUI one) into `out/<profile>/wrap/` |
 | `./build.sh profiles` | Saved `config.env` setups: show, new, switch, rename, delete |
-| `./build.sh clean` | Remove `stuff/build/` and `out/` |
+| `./build.sh clean` | Remove `stuff/build/` and `out/<profile>/` |
 | `./build.sh clean --all` | Start over for a different device (restores templates) |
 | `./build.sh menu` | Force the menu when there is no terminal |
 | `./build.sh --version` | Print the version (also `-V`; it is the single line in `stuff/VERSION`) |
@@ -149,13 +153,13 @@ To check the project itself (scripts, resource writer, docs anchors), run `bash 
 
 | File | Use |
 |---|---|
-| `out/<name>-ksu.zip` | **The module.** Install in Magisk, KernelSU, KSU Next or APatch, then reboot |
-| `out/apks/<name>.apk` | Signed framework overlay |
-| `out/apks/<name>-systemui.apk` | Signed SystemUI overlay, when generated |
-| `out/<name>-hardware-overlay.zip` | Source tree to submit to the [Doze-off overlay repo](https://github.com/Doze-off/vendor_hardware_overlay) |
-| `out/<name>-hardware-overlay-test.zip` | Test module for that source tree |
-| `out/<name>-overrides.txt` | Every resource marked `APPLIES` or `IGNORED` against the target framework |
-| `out/wrap/<id>.zip` | A wrapped test module, from `./build.sh wrap` or the **Wrap** tab |
+| `out/<profile>/<name>-ksu.zip` | **The module.** Install in Magisk, KernelSU, KSU Next or APatch, then reboot |
+| `out/<profile>/apks/<name>.apk` | Signed framework overlay |
+| `out/<profile>/apks/<name>-systemui.apk` | Signed SystemUI overlay, when generated |
+| `out/<profile>/<name>-hardware-overlay.zip` | Source tree to submit to the [Doze-off overlay repo](https://github.com/Doze-off/vendor_hardware_overlay) |
+| `out/<profile>/<name>-hardware-overlay-test.zip` | Test module for that source tree |
+| `out/<profile>/<name>-overrides.txt` | Every resource marked `APPLIES` or `IGNORED` against the target framework |
+| `out/<profile>/wrap/<id>.zip` | A wrapped test module, from `./build.sh wrap` or the **Wrap** tab |
 
 The `-ksu` suffix is historical; the zip is a standard module and works in all four managers. To copy the build to `/sdcard/treble-rro-creator`, use `8` Files → `1` Copy.
 
@@ -169,7 +173,7 @@ Two more things the build will not do for you: do not copy the APKs into `/syste
 
 **Addons.** Tweaks that are not `config.env` keys: volume panel side, keep-screen-on, hide clock, 180° rotation, notch masking. Pick them in the app under Addons; live ones are re-applied on boot, overlay ones are written into the APK. List: [docs/addons.md](docs/addons.md).
 
-**Submitting to the GSI.** `out/<name>-hardware-overlay.zip` contains the folders, the `overlay.mk` lines and a filled-in `HOW-TO-SUBMIT.md`. Read [docs/submission.md](docs/submission.md) before the pull request — the wiki's `+*brand/model*` pattern never matches, and the zip writes the exact property value instead.
+**Submitting to the GSI.** `out/<profile>/<name>-hardware-overlay.zip` contains the folders, the `overlay.mk` lines and a filled-in `HOW-TO-SUBMIT.md`. Read [docs/submission.md](docs/submission.md) before the pull request — the wiki's `+*brand/model*` pattern never matches, and the zip writes the exact property value instead.
 
 Verify an active overlay:
 

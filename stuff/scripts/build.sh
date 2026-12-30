@@ -14,8 +14,8 @@
 #                   src/vendor/            optional vendor HAL files
 #                   stuff/keys/            signing key + certificate
 #
-# Output:           out/apks/*.apk          signed overlays
-#                   out/*.zip              flashable module + repo sources
+# Output:           $OUT_REL/apks/*.apk          signed overlays
+#                   out/<profile>/*.zip              flashable module + repo sources
 # =============================================================================
 
 if [ -z "${ROOT:-}" ]; then
@@ -545,8 +545,8 @@ ok "Platform JAR: ${PLATFORM_JAR}"
 step "Cleaning previous build"
 rm -f "${OVERLAY_NAME}.apk" "${OVERLAY_NAME}-systemui.apk" "${OVERLAY_NAME}-ksu.zip" "${OVERLAY_NAME}-hardware-overlay.zip"
 rm -rf "$BUILD_DIR"
-# Keep out/wrap/: wrapped test modules are the user's files, not build output.
-mkdir -p "$OUT_DIR"
+# Keep wrapped test modules on rebuild.
+select_output || exit 1
 find "$OUT_DIR" -mindepth 1 -maxdepth 1 ! -name wrap -exec rm -rf {} +
 mkdir -p "$BUILD_REL/compiled" "$BUILD_REL/apk" "$BUILD_REL/systemui" "$OUT_DIR/apks"
 ok "Build directory cleaned"
@@ -778,15 +778,15 @@ fi
 run_or_die "apksigner sign (framework overlay)" \
     "$APKSIGNER_BIN" sign --key "${PLATFORM_KEY}" --cert "${PLATFORM_CERT}" \
     --v1-signing-enabled true --v2-signing-enabled true --v4-signing-enabled false \
-    --out "out/apks/${OVERLAY_NAME}.apk" "$BUILD_REL/apk/aligned.apk" || exit 1
-ok "Framework-res APK signed: out/apks/${OVERLAY_NAME}.apk"
+    --out "$OUT_REL/apks/${OVERLAY_NAME}.apk" "$BUILD_REL/apk/aligned.apk" || exit 1
+ok "Framework-res APK signed: $OUT_REL/apks/${OVERLAY_NAME}.apk"
 
 if [ "$LINKED_SYSTEMUI" = "true" ]; then
     run_or_die "apksigner sign (SystemUI overlay)" \
         "$APKSIGNER_BIN" sign --key "${PLATFORM_KEY}" --cert "${PLATFORM_CERT}" \
         --v1-signing-enabled true --v2-signing-enabled true --v4-signing-enabled false \
-        --out "out/apks/${OVERLAY_NAME}-systemui.apk" "$BUILD_REL/apk/systemui_aligned.apk" || exit 1
-    ok "SystemUI APK signed: out/apks/${OVERLAY_NAME}-systemui.apk"
+        --out "$OUT_REL/apks/${OVERLAY_NAME}-systemui.apk" "$BUILD_REL/apk/systemui_aligned.apk" || exit 1
+    ok "SystemUI APK signed: $OUT_REL/apks/${OVERLAY_NAME}-systemui.apk"
 fi
 
 # ---------------------------------------------------------------------------
@@ -794,18 +794,18 @@ fi
 # ---------------------------------------------------------------------------
 step "Verifying APKs"
 run_or_die "apksigner verify (framework overlay)" \
-    "$APKSIGNER_BIN" verify "out/apks/${OVERLAY_NAME}.apk" || exit 1
+    "$APKSIGNER_BIN" verify "$OUT_REL/apks/${OVERLAY_NAME}.apk" || exit 1
 ok "Framework-res APK verified"
 if [ "$LINKED_SYSTEMUI" = "true" ]; then
     run_or_die "apksigner verify (SystemUI overlay)" \
-        "$APKSIGNER_BIN" verify "out/apks/${OVERLAY_NAME}-systemui.apk" || exit 1
+        "$APKSIGNER_BIN" verify "$OUT_REL/apks/${OVERLAY_NAME}-systemui.apk" || exit 1
     ok "SystemUI APK verified"
 fi
 
-SIZE_FW=$(du -sh "out/apks/${OVERLAY_NAME}.apk" 2>/dev/null | cut -f1)
+SIZE_FW=$(du -sh "$OUT_REL/apks/${OVERLAY_NAME}.apk" 2>/dev/null | cut -f1)
 info "Framework APK size: ${SIZE_FW}"
 if [ "$LINKED_SYSTEMUI" = "true" ]; then
-    SIZE_SU=$(du -sh "out/apks/${OVERLAY_NAME}-systemui.apk" 2>/dev/null | cut -f1)
+    SIZE_SU=$(du -sh "$OUT_REL/apks/${OVERLAY_NAME}-systemui.apk" 2>/dev/null | cut -f1)
     info "SystemUI APK size: ${SIZE_SU}"
 fi
 
@@ -819,9 +819,9 @@ rm -rf "$MODULE_TMP"
 mkdir -p "${MODULE_TMP}/system/product/overlay"
 
 # Copy overlay APKs
-cp "out/apks/${OVERLAY_NAME}.apk" "${MODULE_TMP}/system/product/overlay/"
+cp "$OUT_REL/apks/${OVERLAY_NAME}.apk" "${MODULE_TMP}/system/product/overlay/"
 if [ "$LINKED_SYSTEMUI" = "true" ]; then
-    cp "out/apks/${OVERLAY_NAME}-systemui.apk" "${MODULE_TMP}/system/product/overlay/"
+    cp "$OUT_REL/apks/${OVERLAY_NAME}-systemui.apk" "${MODULE_TMP}/system/product/overlay/"
 fi
 
 # Copy module metadata
@@ -1038,10 +1038,10 @@ fi
 # ---------------------------------------------------------------------------
 # Package module
 # ---------------------------------------------------------------------------
-create_zip "$MODULE_TMP" "${ROOT}/out/${OVERLAY_NAME}-ksu.zip" \
+create_zip "$MODULE_TMP" "${OUT_DIR}/${OVERLAY_NAME}-ksu.zip" \
     || { err "Failed to package module zip"; exit 1; }
 rm -rf "$MODULE_TMP"
-ok "Module packaged: out/${OVERLAY_NAME}-ksu.zip (KernelSU / KSU Next / APatch / Magisk)"
+ok "Module packaged: ${OUT_REL}/${OVERLAY_NAME}-ksu.zip (KernelSU / KSU Next / APatch / Magisk)"
 
 # ---------------------------------------------------------------------------
 # Build Hardware Overlay Repo Structure (AOSP source-based)
@@ -1057,9 +1057,9 @@ FW_HW_DIR="$HW_FW_DIR"
 SYSUI_HW_DIR="${HW_SYSUI_DIR:-}"
 
 # Package it
-create_zip "$HW_OVERLAY_DIR" "${ROOT}/out/${OVERLAY_NAME}-hardware-overlay.zip" \
+create_zip "$HW_OVERLAY_DIR" "${OUT_DIR}/${OVERLAY_NAME}-hardware-overlay.zip" \
     || { err "Failed to package hardware overlay sources"; exit 1; }
-ok "Hardware Overlay Repo package created: out/${OVERLAY_NAME}-hardware-overlay.zip"
+ok "Hardware Overlay Repo package created: ${OUT_REL}/${OVERLAY_NAME}-hardware-overlay.zip"
 
 # 3. Build Hardware Overlay TEST Flashable Zip
 # This builds an APK from the *merged* hardware overlay source and packages it
@@ -1129,9 +1129,9 @@ CUSTOM_EOF
 chmod +x "$TEST_BUILD_DIR/module/customize.sh"
 generate_magisk_meta "$TEST_BUILD_DIR/module"
 
-create_zip "$TEST_BUILD_DIR/module" "${ROOT}/out/${OVERLAY_NAME}-hardware-overlay-test.zip" \
+create_zip "$TEST_BUILD_DIR/module" "${OUT_DIR}/${OVERLAY_NAME}-hardware-overlay-test.zip" \
     || { err "Failed to package hardware overlay TEST module"; exit 1; }
-ok "Hardware Overlay TEST module created: out/${OVERLAY_NAME}-hardware-overlay-test.zip"
+ok "Hardware Overlay TEST module created: ${OUT_REL}/${OVERLAY_NAME}-hardware-overlay-test.zip"
 
 # ---------------------------------------------------------------------------
 # Summary
@@ -1141,15 +1141,15 @@ echo -e "${GREEN}${BOLD}  ╔═════════════════
 echo -e "${GREEN}${BOLD}  ║              BUILD COMPLETE ✓                        ║${NC}"
 echo -e "${GREEN}${BOLD}  ╚══════════════════════════════════════════════════════╝${NC}"
 echo ""
-echo -e "  ${BOLD}Output files (out/):${NC}"
-echo "    out/apks/${OVERLAY_NAME}.apk         $(du -sh "out/apks/${OVERLAY_NAME}.apk" | cut -f1)"
+echo -e "  ${BOLD}Output files ($OUT_REL/):${NC}"
+echo "    $OUT_REL/apks/${OVERLAY_NAME}.apk         $(du -sh "$OUT_REL/apks/${OVERLAY_NAME}.apk" | cut -f1)"
 if [ "$LINKED_SYSTEMUI" = "true" ]; then
-    echo "    out/apks/${OVERLAY_NAME}-systemui.apk  $(du -sh "out/apks/${OVERLAY_NAME}-systemui.apk" | cut -f1)"
+    echo "    $OUT_REL/apks/${OVERLAY_NAME}-systemui.apk  $(du -sh "$OUT_REL/apks/${OVERLAY_NAME}-systemui.apk" | cut -f1)"
 fi
 echo ""
-echo "    out/${OVERLAY_NAME}-ksu.zip              (Main module: KSU / KSU Next / APatch / Magisk)"
-echo "    out/${OVERLAY_NAME}-hardware-overlay.zip (Submit to the overlay repo — no module needed)"
-echo "    out/${OVERLAY_NAME}-hardware-overlay-test.zip (Test repo version locally)"
+echo "    ${OUT_REL}/${OVERLAY_NAME}-ksu.zip              (Main module: KSU / KSU Next / APatch / Magisk)"
+echo "    ${OUT_REL}/${OVERLAY_NAME}-hardware-overlay.zip (Submit to the overlay repo — no module needed)"
+echo "    ${OUT_REL}/${OVERLAY_NAME}-hardware-overlay-test.zip (Test repo version locally)"
 echo ""
 echo -e "  ${BOLD}Getting it built into the GSI:${NC}"
 echo "    docs/submission.md  —  the zip's _submission/HOW-TO-SUBMIT.md has the steps"
@@ -1163,10 +1163,10 @@ echo "      ignores the bad file and boots. See docs/how-it-works.md."
 echo "    - If you are using Hybrid Mount, you need to choose magic mount for the overlay module."
 echo ""
 echo -e "  ${BOLD}Deploy:${NC}"
-echo "    Standard: Install out/${OVERLAY_NAME}-ksu.zip via your Manager App."
+echo "    Standard: Install ${OUT_REL}/${OVERLAY_NAME}-ksu.zip via your Manager App."
 echo ""
 echo "    Manual (ADB):"
-echo "      adb push out/${OVERLAY_NAME}-ksu.zip /sdcard/"
+printf '      adb push %q /sdcard/\n' "${OUT_REL}/${OVERLAY_NAME}-ksu.zip"
 echo "      adb shell su -c 'ksud module install /sdcard/${OVERLAY_NAME}-ksu.zip'"
 echo ""
 echo -e "  ${BOLD}Verify:${NC}"
@@ -1175,7 +1175,7 @@ echo "    adb shell cmd overlay lookup ${OVERLAY_PACKAGE} android:dimen/rounded_
 echo "    adb shell cmd overlay lookup ${OVERLAY_PACKAGE} android:dimen/status_bar_height_default"
 echo ""
 echo -e "  ${BOLD}Resource audit:${NC}"
-echo "    out/${OVERLAY_NAME}-overrides.txt  (APPLIES / IGNORED per resource)"
+echo "    ${OUT_REL}/${OVERLAY_NAME}-overrides.txt  (APPLIES / IGNORED per resource)"
 echo ""
 
 # ---------------------------------------------------------------------------
@@ -1187,6 +1187,6 @@ echo ""
 # not come.
 if [ "${ASSUME_YES:-false}" != true ] && [ -t 0 ] && [ -t 1 ]; then
     if confirm "  Install it on the phone now? [y/N] " n; then
-        bash "$ROOT/stuff/scripts/install-module.sh" || warn "the install did not finish — the zip is in out/"
+        bash "$ROOT/stuff/scripts/install-module.sh" || warn "the install did not finish — the zip is in $OUT_REL/"
     fi
 fi

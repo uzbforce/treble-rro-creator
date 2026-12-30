@@ -305,7 +305,7 @@ function renderOut() {
 
   const files = state.out || [];
   if (files.length === 0) {
-    summary.textContent = state.cloneValid ? 'nothing in out/ yet' : 'no clone selected';
+    summary.textContent = state.cloneValid ? 'no builds for this profile yet' : 'no clone selected';
     box.appendChild(el('span', 'muted', summary.textContent));
     return;
   }
@@ -2942,7 +2942,7 @@ async function openUpdate() {
   $('upd-go').textContent = 'Update now';
   delete $('upd-go').dataset.done;
   $('upd-head').textContent = 'checking for updates…';
-  if ($('update').showModal) openDialog($('update'));
+  if ($('update').showModal) openDialog($('update'), $('chip-update'));
 
   try {
     updInfo = await api('api/update', { method: 'POST', body: { action: 'check' } });
@@ -3073,7 +3073,7 @@ async function openProfiles() {
   $('prof-new-name').value = '';
   profList = [];
   renderProfiles();
-  openDialog($('profiles'));
+  openDialog($('profiles'), $('chip-profiles'));
   try {
     const res = await api('api/profiles');
     profList = res.profiles || [];
@@ -3118,7 +3118,7 @@ function profRow(p) {
   } else {
     const use = el('button', '', 'Use');
     use.type = 'button';
-    use.title = 'Load this profile into config.env';
+    use.title = 'Load settings, module files and vendor files';
     use.addEventListener('click', () => profAct('switch', p.id));
     row.appendChild(use);
   }
@@ -3137,7 +3137,7 @@ function profRow(p) {
     del.addEventListener('click', () => {
       if (!armed) {
         armed = true;
-        del.textContent = 'Delete?';
+        del.textContent = 'Delete with files?';
         del.classList.add('danger');
         setTimeout(() => {
           armed = false;
@@ -3199,12 +3199,20 @@ async function profAct(action, id, name) {
     profShowError('You have unsaved config.env changes — save them first, then switch.');
     return false;
   }
+  const changesDevice = action === 'switch' || action === 'new';
+  if (changesDevice && (filesDirty || (addonDoc?.addons || []).some(
+    a => addonPicks[a.id] !== (addonSaved[a.id] || a.default)))) {
+    profShowError('Save your file or addon changes before switching profiles.');
+    return false;
+  }
   profBusy = true;
   let ok = false;
   $('prof-error').hidden = true;
   try {
     const res = await api('api/profiles/act', { method: 'POST', body: { action, id, name } });
     profList = res.profiles || [];
+    state.out = res.out || [];
+    renderOut();
     ok = true;
     if (typeof res.configText === 'string') {
       state.configText = res.configText;
@@ -3213,6 +3221,13 @@ async function profAct(action, id, name) {
       cfgRawDirty = false;
       renderConfig(true);
       updateCfgStatus();
+    }
+    if (changesDevice) {
+      filesSel = null;
+      filesTarget = { path: '', disabled: false };
+      filesCheck = null;
+      filesBinary = false;
+      await Promise.all([loadFiles(), loadAddons()]);
     }
     renderProfiles();
     const active = profList.find((p) => p.active);
@@ -3915,33 +3930,52 @@ function switchTab(name) {
 }
 
 // ------------------------------------------------------------------ dialog --
-// A dialog grows out of the control that opened it and travels to the middle
-// of the window. Only the browser knows where it will land, so the start point
-// is measured after showModal: the button's centre, relative to the dialog's,
-// and a scale that fits the dialog inside that button. Without a button (a
-// dialog the app opens for itself) the plain centred fade in app.css is used.
-function openDialog(dlg, from) {
-  // Focus moves into the dialog on showModal, so the trigger is read first.
-  const trigger = from || document.activeElement;
-  // Reopened while its exit was still playing: drop the exit and start over.
-  if (dlg.classList.contains('is-closing')) {
-    dlg.classList.remove('is-closing', 'from-control');
-    dlg.close();
-  }
-  if (dlg.open) return; // showModal() throws on an open dialog; the fields still repaint
+// Keep the form at its natural size. Only the visible surface moves and grows.
+// This also lets a profile list or update report change height during the trip.
+const dialogOrigins = new WeakMap();
+function clearOrigin(dlg) {
+  const trigger = dialogOrigins.get(dlg);
+  if (!trigger) return;
+  dlg.querySelector('.dialog-face')?.remove();
+  trigger.classList.remove('in-dialog');
   dlg.classList.remove('from-control');
+  dialogOrigins.delete(dlg);
+}
+
+function measureOrigin(dlg, trigger) {
+  const box = trigger.getBoundingClientRect();
+  if (!box.width || !box.height || box.width > window.innerWidth * .8) return false;
+  dlg.style.setProperty('--from-x', `${box.left + box.width / 2 - window.innerWidth / 2}px`);
+  dlg.style.setProperty('--from-y', `${box.top + box.height / 2 - window.innerHeight / 2}px`);
+  dlg.style.setProperty('--half-w', `${box.width / 2}px`);
+  dlg.style.setProperty('--half-h', `${box.height / 2}px`);
+  dlg.style.setProperty('--from-radius', getComputedStyle(trigger).borderRadius);
+  return true;
+}
+
+function openDialog(dlg, from = document.activeElement) {
+  if (dlg.open) return;
+  // A native close event can arrive after the dialog has reopened.
+  clearOrigin(dlg);
+  const trigger = from && from.closest('button');
+  if (trigger && !matchMedia('(prefers-reduced-motion: reduce)').matches && measureOrigin(dlg, trigger)) {
+    dlg.classList.add('from-control');
+    dialogOrigins.set(dlg, trigger);
+    // Keep the header layout fixed while its button face travels with the card.
+    const face = trigger.matches('.chip') ? trigger.cloneNode(true) : null;
+    if (face) {
+      face.removeAttribute('id');
+      face.setAttribute('aria-hidden', 'true');
+      face.inert = true;
+      face.classList.add('dialog-face');
+      dlg.append(face);
+      trigger.classList.add('in-dialog');
+    }
+    dlg.addEventListener('close', () => {
+      if (!dlg.open) clearOrigin(dlg);
+    }, { once: true });
+  }
   dlg.showModal();
-  const box = trigger && trigger.getBoundingClientRect ? trigger.getBoundingClientRect() : null;
-  // A body-sized or empty rect means the dialog was not opened from a control.
-  if (!box || !box.width || box.width > window.innerWidth * .8) return;
-  const d = dlg.getBoundingClientRect();
-  const dx = (box.left + box.width / 2) - (d.left + d.width / 2);
-  const dy = (box.top + box.height / 2) - (d.top + d.height / 2);
-  const s = Math.min(.8, Math.max(.35, (box.width + box.height) / (d.width + d.height)));
-  dlg.style.setProperty('--from-x', Math.round(dx) + 'px');
-  dlg.style.setProperty('--from-y', Math.round(dy) + 'px');
-  dlg.style.setProperty('--from-s', s.toFixed(3));
-  dlg.classList.add('from-control');
 }
 
 // Leaving: the same measured start point played backwards, so a dialog that
@@ -3953,13 +3987,16 @@ const DIALOG_OUT_MS = 260;
 function closeDialog(dlg, value) {
   if (!dlg || !dlg.open || dlg.classList.contains('is-closing')) return;
 
+  let timer;
   const finish = () => {
+    clearTimeout(timer);
     dlg.removeEventListener('animationend', onEnd);
-    dlg.classList.remove('is-closing', 'from-control');
+    dlg.classList.remove('is-closing');
     if (dlg.open) dlg.close(value);
+    clearOrigin(dlg);
   };
   const onEnd = (event) => {
-    if (event.target === dlg) finish();
+    if (event.target === dlg && event.animationName.startsWith('dialog-out')) finish();
   };
 
   // With motion turned down there is nothing to wait for, and a window that is
@@ -3978,12 +4015,14 @@ function closeDialog(dlg, value) {
     finish();
     return;
   }
+  const origin = dialogOrigins.get(dlg);
+  if (origin) measureOrigin(dlg, origin);
   dlg.classList.add('is-closing');
   dlg.addEventListener('animationend', onEnd);
-  setTimeout(finish, DIALOG_OUT_MS + 160); // longer than the CSS animation, as a backstop
+  timer = setTimeout(finish, DIALOG_OUT_MS + 160); // longer than the CSS animation, as a backstop
 }
 
-function openSettings() {
+function openSettings(event) {
   $('set-clone').value = state ? state.clone : '';
   const bash = $('set-bash');
   bash.value = state ? state.bash : '';
@@ -3993,7 +4032,7 @@ function openSettings() {
     ? 'Git Bash on Windows. WSL works from a clone inside WSL (Linux filesystem), not from a Windows folder.'
     : 'The bash on this system. Inside WSL, keep the clone in the Linux filesystem.';
   $('set-error').hidden = true;
-  openDialog($('settings'));
+  openDialog($('settings'), event ? event.currentTarget : null);
 }
 
 async function saveSettings(event) {
