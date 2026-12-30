@@ -27,16 +27,17 @@ Already in the terminal menu? **`w` Web app** opens this same launcher on Window
 and Linux, with no path or command to remember.
 
 The first launch builds the app, and what the build needs it installs or
-downloads itself. Go is fetched from go.dev into `stuff/tools/_go/` when the
+downloads itself. Zip downloads use `unzip` when it exists and PowerShell
+otherwise. Go is fetched from go.dev into `stuff/tools/_go/` when the
 machine has none (a distro's package is skipped when it is older than `go.mod`
 asks for, so nothing has to be installed by hand); the next launch finds that
 copy and does not download again. On Linux the missing GTK/WebKitGTK headers and
 pkg-config come from the distro's own package manager — apt on Debian/Ubuntu,
 pacman on Arch, dnf on Fedora — after your sudo password if one is required. On
 Windows, the MinGW-w64 gcc the window links with is downloaded too: a ~260 MB
-WinLibs zip (about 1 GB unpacked) into `stuff/tools/_mingw/`, unpacked with the
-`unzip` Git for Windows already carries, so there is no MSYS2 shell to open and
-no `PATH` to edit. Only Git for Windows itself has to be installed by hand. After that it starts
+WinLibs zip (about 1 GB unpacked) into `stuff/tools/_mingw/`, unpacked with
+`unzip` when present and otherwise with the PowerShell Windows already has, so
+there is no MSYS2 shell to open and no `PATH` to edit. Only Git for Windows itself has to be installed by hand. After that it starts
 straight away, and it rebuilds on its own only when the Go sources or the UI
 changed — `./treble-rro-creator.sh --rebuild` forces it.
 
@@ -394,15 +395,16 @@ Two paths only — the clone, and the `bash` binary:
 
 Both are changed in one place: the **Path** button in the header opens the
 dialog, and its dot is green only when the pair is usable (hover it to see which
-of the two is wrong). On Windows the app accepts **Git Bash only**: WSL's `bash`
-cannot run the native Windows build tools, and mixing the two is the most common
-way to get a confusing failure (see [windows.md](windows.md)).
+of the two is wrong). On Windows the app uses **Git Bash** for a checkout on a
+Windows drive. WSL works too: clone the project inside the Linux filesystem and
+run the app or `./build.sh` there. A WSL shell on a Windows folder would share
+`stuff/tools/` with the Windows build (see [windows.md](windows.md)).
 
 ## When it does not work
 
 | Symptom | Cause |
 |---|---|
-| the **Path** dot is red | hover it: the tooltip says which half is wrong — bash missing (Git for Windows not installed, or `bash.exe` on PATH is WSL's) or the folder not being a clone (no `build.sh` and `stuff/scripts/`) |
+| the **Path** dot is red | hover it: the tooltip says which half is wrong — bash missing (install Git for Windows) or the folder not being a clone (no `build.sh` and `stuff/scripts/`) |
 | nothing opens at all | no window can be created: run `./treble-rro-creator.sh --browser`, which serves the same UI on `127.0.0.1` and opens your default browser |
 | window opens, then closes | look for `gui.log` next to the executable |
 | the console stays open behind the window | the binary is a console build and could not be relinked: the window needs a C compiler (Linux: gcc with the GTK/WebKitGTK headers; Windows: MinGW-w64, downloaded by the build). Fix what the build reported, then `./treble-rro-creator.sh --rebuild`. `--browser` keeps the console on purpose |

@@ -544,7 +544,10 @@ ok "Platform JAR: ${PLATFORM_JAR}"
 # ---------------------------------------------------------------------------
 step "Cleaning previous build"
 rm -f "${OVERLAY_NAME}.apk" "${OVERLAY_NAME}-systemui.apk" "${OVERLAY_NAME}-ksu.zip" "${OVERLAY_NAME}-hardware-overlay.zip"
-rm -rf "$BUILD_DIR" "$OUT_DIR"
+rm -rf "$BUILD_DIR"
+# Keep out/wrap/: wrapped test modules are the user's files, not build output.
+mkdir -p "$OUT_DIR"
+find "$OUT_DIR" -mindepth 1 -maxdepth 1 ! -name wrap -exec rm -rf {} +
 mkdir -p "$BUILD_REL/compiled" "$BUILD_REL/apk" "$BUILD_REL/systemui" "$OUT_DIR/apks"
 ok "Build directory cleaned"
 

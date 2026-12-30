@@ -46,8 +46,8 @@ func killTree(cmd *exec.Cmd) error {
 
 // findBash mirrors stuff/windows/run-bash.cmd: the two standard Git for Windows
 // locations first, then anything called bash.exe on PATH — accepted only if it
-// reports an MSYS/Cygwin environment, because WSL's bash cannot see the native
-// Windows build tools.
+// reports an MSYS/Cygwin environment, because a Windows checkout needs the
+// native Windows build tools. WSL works from a clone inside WSL itself.
 func findBash() (string, error) {
 	var candidates []string
 	if pf := os.Getenv("ProgramFiles"); pf != "" {

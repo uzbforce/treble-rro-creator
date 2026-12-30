@@ -1,6 +1,7 @@
 # Windows
 
-The project runs natively on Windows. No WSL, no VM, no Cygwin.
+The project runs natively on Windows, and on Linux including WSL. It needs no VM
+or Cygwin. A WSL checkout must live in the Linux filesystem — see below.
 
 `build.cmd` finds Git for Windows, runs `build.sh` with it, and returns the same
 exit code. Everything the build produces (module zips, `service.sh`,
@@ -25,7 +26,7 @@ The rest of this table is the terminal equivalent:
 | **Terminal menu** | `build.cmd`, then `w` (**Web app**) |
 | **PowerShell** (including VS Code) | `.\build.cmd` |
 | **Git Bash** | `./build.sh` |
-| **VS Code with “WSL: …” in the bottom-left** | not supported on a Windows drive — see below |
+| **VS Code with “WSL: …” in the bottom-left** | use a clone in the Linux filesystem — see below |
 
 `build.cmd` accepts the same commands and options as `build.sh`:
 
@@ -55,7 +56,8 @@ system-wide; deleting `stuff/tools/` removes the whole toolchain.
 
 Requirements:
 
-- **Git for Windows** — provides `bash.exe`, `curl`, `unzip`.
+- **Git for Windows** — provides `bash.exe` and `curl`. Zip files are unpacked
+  with `unzip` when present, otherwise with Windows PowerShell.
 - **JDK 17+** — `apksigner` is a Java tool:
   `winget install EclipseAdoptium.Temurin.17.JDK`.
   Check with `java -version` in a fresh terminal after installing.
@@ -89,10 +91,10 @@ the next run.
 
 ---
 
-## WSL: why it is refused
+## WSL: clone inside the Linux filesystem
 
-WSL is a Linux machine with access to the same files. If you build this project
-from WSL while it lives on `C:\`, two things go wrong:
+WSL works. The one combination that fails is a WSL shell building a clone on a
+Windows drive such as `C:\`. The two platforms would share `stuff/tools/`:
 
 1. Linux binaries (`aapt2`, `zipalign`) are downloaded into the **same**
    `stuff/tools/` folder the Windows build uses. Windows then reports them as found
@@ -105,16 +107,17 @@ checkout under `/mnt/c/…` (or any other Windows drive). The fix is one of:
 
 - **Use Windows:** open a cmd / PowerShell terminal (or just double-click
   `build.cmd`).
-- **Use Linux properly:** clone the project inside the Linux filesystem, e.g.
-  `~/treble-ro-creator`, and run `./build.sh` there.
+- **Use WSL or Linux:** clone the project inside the Linux filesystem, e.g.
+  `~/treble-rro-creator`, and run `./build.sh` or `./treble-rro-creator.sh`
+  there.
 
 ### VS Code
 
 VS Code picks a terminal per window:
 
-- Bottom-left says **“WSL: kali-linux”** → you are inside WSL. Run `build.cmd`
-  in a Windows terminal, or close the remote window and reopen the folder
-  normally.
+- Bottom-left says **“WSL: kali-linux”** → you are inside WSL. If the clone is in
+  the Linux filesystem, run `./build.sh` or `./treble-rro-creator.sh` there. For
+  a clone on `C:`, run `build.cmd` in a Windows terminal.
 - Bottom-left says nothing / shows a folder → the integrated terminal is
   usually PowerShell. Run `.\build.cmd`.
 
@@ -144,7 +147,7 @@ froze at some older commit, and your own version stays in `stuff/backups/`.
 
 | Message | Meaning / fix |
 |---|---|
-| `Git for Windows was not found` | Install Git for Windows, reopen the terminal. WSL's `bash.exe` is deliberately rejected. |
+| `Git for Windows was not found` | Install Git for Windows, reopen the terminal. For WSL, run `./build.sh` from a clone inside WSL. |
 | `Java not found — apksigner needs a JDK (17+)` | Install Temurin 17 (winget line above), then retry. |
 | `... is not a Windows program (no PE header)` | A Linux binary is shadowing the `.exe`. Run `build.cmd setup`, or delete the named file. |
 | `cannot execute binary file` / `Exec format error` | Same cause: Linux toolchain in `stuff/tools/`. `build.cmd setup` replaces it. |

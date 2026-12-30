@@ -31,6 +31,9 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 self="$here/${BASH_SOURCE[0]##*/}"
 cd "$here"
 
+# unpack_zip: unzip when present, otherwise PowerShell's zip support.
+. "$here/../stuff/scripts/zip.sh"
+
 release=false
 for arg in "$@"; do
     case "$arg" in
@@ -45,6 +48,22 @@ for arg in "$@"; do
         *) echo "unknown argument: $arg" >&2; exit 2 ;;
     esac
 done
+
+# move_retry SRC DST — rename a freshly unpacked tree into place. On Windows
+# an antivirus scan can hold the new files open for a while, so an immediate
+# `mv` fails with "Permission denied". Retry for up to two minutes.
+move_retry() {
+    local src="$1" dst="$2" tries=60
+    while [ "$tries" -gt 0 ]; do
+        mv "$src" "$dst" 2>/dev/null && return 0
+        if [ "$tries" -eq 60 ]; then
+            echo "  the new files are still in use — waiting…" >&2
+        fi
+        sleep 2
+        tries=$((tries - 1))
+    done
+    return 1
+}
 
 # ---------------------------------------------------------------------------
 # The C deps the window needs, and who installs them
@@ -333,7 +352,26 @@ go_platform() {
 }
 
 install_go() {
-    local platform ver file url tmp
+    local platform ver file url tmp staged
+
+    # A copy left in stuff/tools/go by an earlier run whose rename failed
+    # (Windows can hold new files open for a moment) is moved instead of
+    # downloading Go again.
+    if [ -d "$tools_dir/go" ] && [ ! -e "$tools_dir/_go" ]; then
+        staged="$tools_dir/go/bin/go"
+        case "$(uname -s)" in
+            MINGW*|MSYS*|CYGWIN*) staged="$staged.exe" ;;
+        esac
+        if go_usable "$staged"; then
+            echo "moving the unpacked Go into stuff/tools/_go…"
+            if move_retry "$tools_dir/go" "$tools_dir/_go"; then
+                echo "installed Go in stuff/tools/_go"
+                return 0
+            fi
+            echo "  The Go files are still in use (an antivirus scan?). Run this again in a minute." >&2
+            return 1
+        fi
+    fi
 
     if ! platform="$(go_platform)"; then
         echo "Go $(go_required)+ is needed, and there is no download for this platform." >&2
@@ -366,12 +404,13 @@ install_go() {
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/go-download.XXXXXX")" || return 1
     if ! fetch_url "$url" "$tmp/$file"; then
         echo "  The download failed: $url" >&2
-        rm -rf "$tmp"
+        remove_later "$tmp"
         return 1
     fi
+    echo "  verifying the download…"
     if ! verify_sha256 "$tmp/$file" "$(go_published_sha256 "$file")" "$file"; then
         echo "  Deleted the bad download. Re-run, or install Go from https://go.dev/dl/" >&2
-        rm -rf "$tmp"
+        remove_later "$tmp"
         return 1
     fi
 
@@ -379,25 +418,30 @@ install_go() {
     # `go/` is the tarball's own top-level directory, and the old name of the
     # unpacked copy here — both must be gone before unpacking over them.
     rm -rf "$tools_dir/_go" "$tools_dir/go"
+    echo "  unpacking Go ${ver#go}…"
     case "$file" in
         *.zip)
-            if ! command -v unzip >/dev/null 2>&1 || ! unzip -q "$tmp/$file" -d "$tools_dir"; then
-                echo "  Could not unpack $file (is unzip installed?)" >&2
-                rm -rf "$tmp"
+            if ! unpack_zip "$tmp/$file" "$tools_dir"; then
+                echo "  Could not unpack $file" >&2
+                remove_later "$tmp"
                 return 1
             fi
             ;;
         *)
             if ! tar -xzf "$tmp/$file" -C "$tools_dir"; then
                 echo "  Could not unpack $file" >&2
-                rm -rf "$tmp"
+                remove_later "$tmp"
                 return 1
             fi
             ;;
     esac
-    rm -rf "$tmp"
+    remove_later "$tmp"
     if [ -d "$tools_dir/go" ]; then
-        mv "$tools_dir/go" "$tools_dir/_go" || return 1
+        if ! move_retry "$tools_dir/go" "$tools_dir/_go"; then
+            echo "  Could not move stuff/tools/go to stuff/tools/_go — the new files are still in use." >&2
+            echo "  Run this again in a minute." >&2
+            return 1
+        fi
     fi
 
     if ! go_usable "$local_go"; then
@@ -424,14 +468,32 @@ export PATH="$(dirname "$go_cmd"):$PATH"
 # ---------------------------------------------------------------------------
 # Windows has no compiler of its own, and sending a fresh clone through MSYS2
 # plus pacman is a second installation just to get gcc. WinLibs publishes the
-# same MinGW-w64 build as a zip, so Git's unzip is enough and there is no
-# installer to run. It lives in stuff/tools/_mingw next to Go, with the same
-# leading underscore so `go test ./...` ignores it.
+# same MinGW-w64 build as a zip, so no installer or MSYS2 shell is needed.
+# unpack_zip uses unzip when present, otherwise PowerShell. It lives in
+# stuff/tools/_mingw next to Go, with the same leading underscore so
+# `go test ./...` ignores it.
 local_mingw="$tools_dir/_mingw"
 local_gcc="$local_mingw/bin/gcc.exe"
 
 mingw_usable() {
     [ -x "$local_gcc" ] && "$local_gcc" --version >/dev/null 2>&1
+}
+
+# MinGW-w64 passes default-manifest.o to the linker without quoting its own
+# path, so a toolchain under a folder with spaces fails every link with
+# "cannot find C:/...". The object is optional — ld supplies a default
+# manifest anyway — so move it aside when the path has a space. A clone in a
+# path without spaces is left untouched.
+mingw_fix_space_path() {
+    case "$local_mingw" in
+        *" "*) ;;
+        *) return 0 ;;
+    esac
+    local manifest
+    for manifest in "$local_mingw"/*-w64-mingw32/lib/default-manifest.o; do
+        [ -f "$manifest" ] || continue
+        move_retry "$manifest" "$manifest.disabled" || return 1
+    done
 }
 
 # The newest release's zip. The API can be rate-limited per IP, and a fresh
@@ -464,11 +526,6 @@ install_mingw() {
             return 1
             ;;
     esac
-    if ! command -v unzip >/dev/null 2>&1; then
-        echo "unzip is missing — reinstall Git for Windows (it bundles unzip)." >&2
-        return 1
-    fi
-
     url="$(mingw_url)"
     file="${url##*/}"
     echo "gcc was not found — downloading MinGW-w64 ($file) into stuff/tools/_mingw…"
@@ -476,18 +533,20 @@ install_mingw() {
     if ! fetch_url "$url" "$tmp/$file"; then
         echo "  The download failed:" >&2
         echo "  $url" >&2
-        rm -rf "$tmp"
+        remove_later "$tmp"
         return 1
     fi
+    echo "  verifying the download…"
     if ! verify_sha256 "$tmp/$file" \
         "$(fetch_url "${url}.sha256" 2>/dev/null | awk 'NR == 1 { print $1 }')" "$file"; then
         echo "  Deleted the bad download. Run this again to fetch it fresh." >&2
-        rm -rf "$tmp"
+        remove_later "$tmp"
         return 1
     fi
-    if ! unzip -q "$tmp/$file" -d "$tmp/unpack"; then
+    echo "  unpacking MinGW-w64…"
+    if ! unpack_zip "$tmp/$file" "$tmp/unpack"; then
         echo "  Could not unpack $file" >&2
-        rm -rf "$tmp"
+        remove_later "$tmp"
         return 1
     fi
 
@@ -496,15 +555,21 @@ install_mingw() {
     src="$(find "$tmp/unpack" -path '*/bin/gcc.exe' -print -quit 2>/dev/null)"
     if [ -z "$src" ]; then
         echo "  $file does not contain bin/gcc.exe" >&2
-        rm -rf "$tmp"
+        remove_later "$tmp"
         return 1
     fi
     src="$(dirname "$(dirname "$src")")"
 
     mkdir -p "$tools_dir"
     rm -rf "$local_mingw"
-    mv "$src" "$local_mingw" || { rm -rf "$tmp"; return 1; }
-    rm -rf "$tmp"
+    if ! move_retry "$src" "$local_mingw"; then
+        echo "  Could not move MinGW-w64 into stuff/tools/_mingw — the new files are still in use." >&2
+        echo "  Run this again in a minute." >&2
+        remove_later "$tmp"
+        return 1
+    fi
+    remove_later "$tmp"
+    mingw_fix_space_path || return 1
     if ! mingw_usable; then
         echo "  MinGW unpacked but gcc does not run from $local_gcc" >&2
         return 1
@@ -515,6 +580,7 @@ install_mingw() {
 # A copy downloaded on an earlier run is found and used again without asking
 # GitHub, the network or the user anything.
 if mingw_usable; then
+    mingw_fix_space_path || true
     export PATH="$local_mingw/bin:$PATH"
 fi
 
@@ -567,7 +633,12 @@ ldflags="-s -w"
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)
         ext=".exe"
-        if [ "$release" = "true" ]; then
+        # Only a native-window build can run without a console. A browser build
+        # keeps it, because that is where the URL is printed and Ctrl+C stops
+        # it. It also lets the launcher tell the two apart by the PE subsystem:
+        # a browser build marked windowsgui would look like a window build and
+        # never be rebuilt.
+        if [ "$release" = "true" ] && [ "$cgo" = "1" ]; then
             # No console window behind the app in a release build.
             ldflags="$ldflags -H windowsgui"
         fi

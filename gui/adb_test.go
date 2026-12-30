@@ -88,8 +88,21 @@ func TestSafeToken(t *testing.T) {
 			t.Fatalf("%q was rejected", ok)
 		}
 	}
-	for _, bad := range []string{"r3q; rm -rf /", "a b", "$(id)", strings.Repeat("a", 65)} {
+	for _, bad := range []string{"r3q; rm -rf /", "a b", "$(id)", "host:5555", strings.Repeat("a", 65)} {
 		if safeToken(bad) != "" {
+			t.Fatalf("%q was accepted", bad)
+		}
+	}
+}
+
+func TestSafeSerial(t *testing.T) {
+	for _, ok := range []string{"R58M123", "192.168.1.5:5555", "adb-XXXX._adb-tls-connect._tcp"} {
+		if safeSerial(ok) != ok {
+			t.Fatalf("%q was rejected", ok)
+		}
+	}
+	for _, bad := range []string{"192.168.1.5:5555; id", "a b", "$(id)", strings.Repeat("a", 65)} {
+		if safeSerial(bad) != "" {
 			t.Fatalf("%q was accepted", bad)
 		}
 	}

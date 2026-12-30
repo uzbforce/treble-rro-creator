@@ -61,8 +61,8 @@ echo.
 echo   Git for Windows was not found.
 echo   Install it from https://git-scm.com/download/win and try again.
 echo.
-echo   WSL's bash.exe is not supported: this tool needs Git Bash (MSYS2),
-echo   because the Android build tools are native Windows programs.
+echo   This Windows launcher needs Git Bash (MSYS2) for a checkout on C:.
+echo   WSL works too: run ./build.sh from a clone inside WSL.
 echo.
 pause
 exit /b 1

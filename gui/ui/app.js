@@ -3985,7 +3985,13 @@ function closeDialog(dlg, value) {
 
 function openSettings() {
   $('set-clone').value = state ? state.clone : '';
-  $('set-bash').value = state ? state.bash : '';
+  const bash = $('set-bash');
+  bash.value = state ? state.bash : '';
+  const windows = state && state.platform === 'windows';
+  bash.placeholder = windows ? 'C:\\Program Files\\Git\\bin\\bash.exe' : '/bin/bash';
+  $('set-bash-hint').textContent = windows
+    ? 'Git Bash on Windows. WSL works from a clone inside WSL (Linux filesystem), not from a Windows folder.'
+    : 'The bash on this system. Inside WSL, keep the clone in the Linux filesystem.';
   $('set-error').hidden = true;
   openDialog($('settings'));
 }

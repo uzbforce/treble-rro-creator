@@ -70,15 +70,16 @@ On Linux, `./build.sh setup` reinstalls the Linux tooling.
 
 ### `This project is on a Windows drive, but you are running inside WSL`
 
-The checkout is on `C:` (or another Windows drive) and you are in a WSL shell —
-typically because VS Code opened the folder with “WSL: …” in the bottom-left.
-Building from WSL would install Linux binaries into the shared `stuff/tools/` folder.
+WSL works, but this mix does not. The checkout is on `C:` (or another Windows
+drive) and you are in a WSL shell — typically because VS Code opened the folder
+with “WSL: …” in the bottom-left. Building from WSL would install Linux binaries
+into the shared `stuff/tools/` folder.
 
 - Use a Windows terminal / double-click `build.cmd`, **or**
 - clone the project inside the Linux filesystem (`~/treble-rro-creator`) and run
   `./build.sh` there.
 
-More context: [windows.md](windows.md#wsl-why-it-is-refused).
+More context: [windows.md](windows.md#wsl-clone-inside-the-linux-filesystem).
 
 ### `aapt2 ... resource not found` during link
 
