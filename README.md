@@ -15,6 +15,10 @@
 
 ---
 
+<img width="1250" height="938" alt="image" src="https://github.com/user-attachments/assets/774f527a-6531-4234-9a58-d65d5e177b44" />
+
+---
+
 A GSI boots generic: square screen corners, no cutout, a brightness curve written for some other panel, and an in-display fingerprint reader it cannot locate. This project writes a static RRO with the real values and packs it into one zip you install with Magisk, KernelSU / KSU Next or APatch.
 
 Two front ends run the same build off the same `config.env`:
