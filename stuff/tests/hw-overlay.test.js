@@ -65,6 +65,15 @@ function buildTree(opts = {}) {
   fs.cpSync(path.join(ROOT, "src/framework/res"), path.join(res, "framework/res"), { recursive: true });
   fs.cpSync(path.join(ROOT, "src/systemui/res"), path.join(res, "systemui/res"), { recursive: true });
   exec("stuff/tests/gen-res.sh", [bashPath(res)], dir);
+  if (opts.customXml) {
+    fs.writeFileSync(path.join(res, "framework/res/values/custom.xml"), opts.customXml);
+  }
+  if (opts.udfps) {
+    fs.writeFileSync(
+      path.join(res, "framework/res/values/arrays.xml"),
+      '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <integer-array name="config_udfps_sensor_props">\n        <item>540</item>\n        <item>2198</item>\n        <item>89</item>\n    </integer-array>\n</resources>\n'
+    );
+  }
 
   const xmlDir = path.join(res, "framework/res/xml");
   fs.mkdirSync(xmlDir, { recursive: true });
@@ -121,12 +130,31 @@ const fw = path.join(tree.out, "samsung/r3q");
 const sui = path.join(tree.out, "samsung/r3q-SystemUI");
 
 test("the tree is laid out the way the repo expects", () => {
-  for (const f of ["AndroidManifest.xml", "Android.mk", "res/values/config.xml", "res/values/generated.xml"]) {
+  for (const f of ["AndroidManifest.xml", "Android.mk", "res/values/bools.xml",
+    "res/values/dimens.xml", "res/values/integers.xml",
+    "res/values-land/dimens.xml"]) {
     assert.ok(fs.existsSync(path.join(fw, f)), "samsung/r3q/" + f);
   }
   assert.ok(fs.existsSync(path.join(sui, "AndroidManifest.xml")), "samsung/r3q-SystemUI");
   assert.ok(fs.existsSync(path.join(tree.out, "_submission/overlay.mk.lines")));
   assert.ok(fs.existsSync(path.join(tree.out, "_submission/HOW-TO-SUBMIT.md")));
+});
+
+test("generated.xml is gone and an empty custom.xml is not submitted", () => {
+  for (const f of walk(tree.out)) {
+    assert.notStrictEqual(path.basename(f), "generated.xml", path.relative(tree.out, f));
+  }
+  assert.ok(!fs.existsSync(path.join(fw, "res/values/custom.xml")),
+    "an empty custom.xml has no override to submit");
+});
+
+test("custom.xml values are kept in the submission", () => {
+  const t = buildTree({
+    customXml: '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <bool name="my_custom_bool">true</bool>\n</resources>\n',
+  });
+  const file = path.join(t.out, "samsung/r3q/res/values/custom.xml");
+  assert.ok(fs.existsSync(file), "custom.xml with values is submitted");
+  assert.match(read(file), /name="my_custom_bool"/);
 });
 
 test("the framework manifest is a static overlay of android", () => {
@@ -181,8 +209,8 @@ test("no resource from the repo's blacklist survives into the submission", () =>
 
 test("the resources the module would set are still in the source XML", () => {
   // The filtering is for the submission only — the module keeps them.
-  const src = read(path.join(ROOT, "src/framework/res/values/config.xml"));
-  assert.match(src, /name="config_dozeComponent"/);
+  const src = read(path.join(tree.dir, "res/framework/res/values/bools.xml"));
+  assert.match(src, /name="config_enableMultiUserUI"/);
 });
 
 test("overlay.mk lines are one per module, tab indented and continued", () => {
@@ -213,6 +241,22 @@ test("the submission notes send the pull request to the maintained repo", () => 
   assert.doesNotMatch(notes, /PR against `TrebleDroid\//);
 });
 
+test("a resource name missing from the repo's knownKeys gets its allowed comment", () => {
+  const t = buildTree({ udfps: true });
+  const file = path.join(t.out, "samsung/r3q/res/values/arrays.xml");
+  const text = read(file);
+  assert.match(text, /<integer-array name="config_udfps_sensor_props">/);
+  assert.match(
+    text,
+    /<!-- I swear it makes sense to set config_udfps_sensor_props, and I can completely explain why\. -->/
+  );
+});
+
+test("a priority the repo already uses is reported", () => {
+  const t = buildTree({ extraConfig: "HW_OVERLAY_PRIORITY=9999" });
+  assert.match(t.stdout + t.stderr, /already used by/);
+});
+
 test("the priority is not one the repo already uses", () => {
   const manifest = read(path.join(fw, "AndroidManifest.xml"));
   const priority = /android:priority="(\d+)"/.exec(manifest)[1];
@@ -231,6 +275,7 @@ test("a real power_profile.xml is shipped", () => {
 test("the empty power_profile template is left out", () => {
   const t = buildTree({ powerProfile: "placeholder" });
   assert.ok(!fs.existsSync(path.join(t.out, "samsung/r3q/res/xml/power_profile.xml")), "placeholder shipped");
+  assert.ok(!fs.existsSync(path.join(t.out, "samsung/r3q/res/xml")), "empty res/xml folder left in the tree");
 });
 
 test("an empty match property submits an always-active overlay", () => {

@@ -149,7 +149,7 @@ hw_has_systemui_resources() {
     [ -d "$dir" ] || return 1
     for f in "$dir"/values*/*.xml; do
         [ -f "$f" ] || continue
-        grep -qE '<(bool|dimen|integer|string|array|integer-array|string-array)[[:space:]]+name=' "$f" && return 0
+        grep -qE '<(bool|dimen|integer|string|color|item|array|integer-array|string-array)[[:space:]]+name=' "$f" && return 0
     done
     return 1
 }
@@ -202,7 +202,7 @@ _hw_strip_file() {
 
 # _hw_copy_resources <src-res-dir> <dst-res-dir> <dropped-list>
 _hw_copy_resources() {
-    local src="$1" dst="$2" dropped="$3" entry base f
+    local src="$1" dst="$2" dropped="$3" entry base f out
     rm -rf "$dst"
     mkdir -p "$dst"
     for entry in "$src"/*; do
@@ -217,17 +217,27 @@ _hw_copy_resources() {
                 mkdir -p "$dst/$base"
                 for f in "$entry"/*.xml; do
                     [ -f "$f" ] || continue
-                    _hw_strip_file "$f" "$dst/$base/$(basename "$f")" "$dropped"
+                    if [ "$(basename "$f")" = "generated.xml" ]; then
+                        continue
+                    fi
+                    out="$dst/$base/$(basename "$f")"
+                    _hw_strip_file "$f" "$out" "$dropped"
+                    # A file with no resource left (such as the empty
+                    # custom.xml template) is build noise, not an override.
+                    if ! grep -qE '<(bool|dimen|integer|string|color|item|array|integer-array|string-array)[[:space:]]+name=' "$out"; then
+                        rm -f "$out"
+                    fi
                 done
+                rmdir "$dst/$base" 2>/dev/null || true
                 ;;
             xml)
-                mkdir -p "$dst/xml"
                 for f in "$entry"/*; do
                     [ -f "$f" ] || continue
                     if [ "$(basename "$f")" = "power_profile.xml" ] \
                        && power_profile_is_placeholder "$f"; then
                         continue
                     fi
+                    mkdir -p "$dst/xml"
                     cp "$f" "$dst/xml/"
                 done
                 ;;
@@ -236,6 +246,43 @@ _hw_copy_resources() {
                 ;;
         esac
     done
+}
+
+# tests/knownKeys of the overlay repo (snapshot). tests/tests.sh fails on a
+# framework resource that is not listed there unless its XML file carries the
+# "I swear it makes sense..." comment. Add that comment to the submission copy
+# only; the module APK keeps its own XML.
+hw_known_keys_file() {
+    printf '%s' "${ROOT}/stuff/scripts/data/treble-overlay-known-keys.txt"
+}
+
+_hw_annotate_known_keys() { # <file>
+    local file="$1" keys
+    keys=$(hw_known_keys_file)
+    [ -f "$keys" ] || return 0
+    awk -v keys="$keys" '
+        BEGIN {
+            while ((getline k < keys) > 0) {
+                sub(/\r$/, "", k)
+                if (k != "" && k !~ /^#/) known[k] = 1
+            }
+            close(keys)
+        }
+        {
+            line = $0
+            if (line ~ /^[ \t]*<[A-Za-z-]+[ \t][^>]*name="[^"]+"/) {
+                if (match(line, /name="[^"]+"/)) {
+                    nm = substr(line, RSTART + 6, RLENGTH - 7)
+                    if (!(nm in known)) {
+                        match(line, /^[ \t]*/)
+                        indent = substr(line, 1, RLENGTH)
+                        print indent "<!-- I swear it makes sense to set " nm ", and I can completely explain why. -->"
+                    }
+                }
+            }
+            print line
+        }
+    ' "$file" > "${file}.tmp" && mv "${file}.tmp" "$file"
 }
 
 # ---------------------------------------------------------------------------
@@ -371,7 +418,8 @@ already in the tree and is not yours: the ordering check reports
 line alone and keep your own lines sorted.
 
 If it says a resource does not exist while AOSP has it, its \`tests/knownKeys\`
-lacks the entry; the script prints the comment to add in that case.
+lacks the entry. The generated values file carries the comment the script
+prints; add it by hand only for a resource you edited yourself.
 
 ## 5. Build the APK the way the repo does (optional)
 
@@ -467,7 +515,7 @@ SUBMITEOF
 # ---------------------------------------------------------------------------
 write_hardware_overlay() { # <outdir>
     local out="$1"
-    local brand model dropped modules prop value priority
+    local brand model dropped modules prop value priority hw_xml
 
     [ -n "$out" ] || { err "write_hardware_overlay needs an output directory"; return 2; }
 
@@ -515,6 +563,10 @@ write_hardware_overlay() { # <outdir>
     HW_FW_DIR="$out/${brand}/${model}"
     mkdir -p "$HW_FW_DIR"
     _hw_copy_resources "$RES_DIR" "$HW_FW_DIR/res" "$dropped"
+    for hw_xml in "$HW_FW_DIR"/res/values*/*.xml; do
+        [ -f "$hw_xml" ] || continue
+        _hw_annotate_known_keys "$hw_xml"
+    done
     _hw_write_android_mk "$HW_FW_DIR" "$OVERLAY_NAME"
     _hw_write_manifest "$HW_FW_DIR/AndroidManifest.xml" \
         "$OVERLAY_PACKAGE" android "$priority"

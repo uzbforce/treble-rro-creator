@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
-  chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync,
+  chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -283,7 +283,7 @@ test('restore-conf brings the saved file back after a reinstall', () => {
 
 // The overlay addons are resources, so the build is where they happen. This runs
 // the same generators build.sh runs, against a throwaway module directory.
-function generateResources(confText) {
+function generateResources(confText, custom = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'addons-res-'));
   const mod = join(dir, 'mod');
   const out = join(dir, 'res');
@@ -291,6 +291,8 @@ function generateResources(confText) {
   for (const sub of ['framework/values', 'framework/values-land', 'systemui/values']) {
     mkdirSync(join(out, sub), { recursive: true });
   }
+  if (custom.framework) writeFileSync(join(out, 'framework/values/custom.xml'), custom.framework);
+  if (custom.systemui) writeFileSync(join(out, 'systemui/values/custom.xml'), custom.systemui);
   writeFileSync(join(mod, 'addons.conf'), confText);
   // MODULE_DIR is set after common.sh: that is what normalises the paths.
   const gen = `
@@ -319,31 +321,66 @@ generate_systemui_resource_xml
       return '';
     }
   };
-  return { read };
+  const list = (rel) => {
+    try {
+      return readdirSync(join(out, rel)).sort();
+    } catch {
+      return [];
+    }
+  };
+  return { read, list };
 }
 
 test('the overlay addons become resources, and the shade is written per density', () => {
   const on = generateResources('status_bar_background=off\nhide_notch=on\n');
-  assert.match(on.read('framework/values/generated.xml'),
+  assert.match(on.read('framework/values/bools.xml'),
     /<bool name="config_maskMainBuiltInDisplayCutout">true<\/bool>/);
-  assert.match(on.read('systemui/values/generated.xml'),
+  assert.match(on.read('systemui/values/drawables.xml'),
     /name="status_background" type="drawable">@android:color\/transparent</);
 
   // The default-config item alone loses to the ROM's density-qualified 9-patch
   // (AssetManager2::FindEntry), so every density the ROM uses gets a copy.
   for (const d of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
-    assert.match(on.read(`systemui/values-${d}-v4/generated.xml`),
+    assert.match(on.read(`systemui/values-${d}-v4/drawables.xml`),
       /name="status_background" type="drawable">@android:color\/transparent</, d);
   }
 
   // Back to the defaults: the resource goes, and so do the copies — a leftover
   // one is a build that keeps removing the shade nobody asked about.
   const off = generateResources('#status_bar_background=off\n#hide_notch=on\n');
-  assert.doesNotMatch(off.read('framework/values/generated.xml'),
+  assert.doesNotMatch(off.read('framework/values/bools.xml'),
     /config_maskMainBuiltInDisplayCutout/);
-  assert.doesNotMatch(off.read('systemui/values/generated.xml'), /status_background/);
-  assert.equal(off.read('systemui/values-xxhdpi-v4/generated.xml'), '',
+  assert.doesNotMatch(off.read('systemui/values/drawables.xml'), /status_background/);
+  assert.equal(off.read('systemui/values-xxhdpi-v4/drawables.xml'), '',
     'a stale density copy must be removed');
+});
+
+test('resources are split by type, sorted, and custom.xml is preserved', () => {
+  const custom = '<?xml version="1.0" encoding="utf-8"?>\n<!-- mine -->\n<resources>\n    <bool name="my_custom_flag">true</bool>\n</resources>\n';
+  const res = generateResources('', { framework: custom });
+  assert.ok(res.list('framework/values').includes('custom.xml'));
+  assert.equal(res.read('framework/values/custom.xml'), custom);
+  for (const dir of ['framework/values', 'framework/values-land', 'systemui/values']) {
+    assert.ok(!res.list(dir).includes('generated.xml'), dir + ' still has generated.xml');
+  }
+
+  // Each file holds one resource type, sorted by resource name.
+  const dimens = [...res.read('framework/values/dimens.xml').matchAll(/<dimen name="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(dimens.length > 0);
+  assert.deepEqual(dimens, [...dimens].sort());
+  const strings = [...res.read('framework/values/strings.xml').matchAll(/<string name="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(strings.includes('config_dozeComponent'));
+  assert.deepEqual(strings, [...strings].sort());
+  const booleans = [...res.read('framework/values/bools.xml').matchAll(/<bool name="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(booleans.includes('config_showNavigationBar'));
+  assert.deepEqual(booleans, [...booleans].sort());
+
+  // Missing custom.xml gets the template, with the persistent-file comment.
+  const fresh = generateResources('');
+  assert.match(fresh.read('framework/values/custom.xml'),
+    /This file is for adding custom values to the overlay package\. Persists the build outputs\./);
+  assert.match(fresh.read('systemui/values/custom.xml'),
+    /This file is for adding custom values to the overlay package\. Persists the build outputs\./);
 });
 
 test('the shipped template names every addon the catalog offers', () => {

@@ -78,9 +78,17 @@ PHH and is no longer written by this tool.
 3. **Generate** `stuff/build/AndroidManifest.xml`,
    `stuff/build/systemui/AndroidManifest.xml`, `stuff/build/module.prop`,
    `stuff/build/Android.mk`, and the resource XML:
-   - `src/framework/res/values/generated.xml`
-   - `src/framework/res/values-land/generated.xml` (status bar, landscape)
-   - `src/systemui/res/values/generated.xml`
+   - framework: `src/framework/res/values/arrays.xml`, `bools.xml`,
+     `dimens.xml`, `integers.xml`, `strings.xml`, and
+     `src/framework/res/values-land/dimens.xml` (status bar, landscape)
+   - SystemUI: `src/systemui/res/values/bools.xml`, `colors.xml`,
+     `dimens.xml`, `drawables.xml`, and
+     `src/systemui/res/values-<density>-v4/drawables.xml`
+   - entries in each file are sorted by resource name; a type with no entries
+     has no file
+   - `src/framework/res/values/custom.xml` and
+     `src/systemui/res/values/custom.xml` are created from the template only
+     when missing and are never rewritten by the build
 4. **Audit** every generated `type/name` against `framework-res.apk`. A name the
    target does not have is silently ignored by Android, so the build stops and
    writes `out/<profile>/<name>-overrides.txt` instead of shipping a no-op.

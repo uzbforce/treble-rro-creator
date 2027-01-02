@@ -172,8 +172,14 @@ profiles_output_leaf() {
         [ ! -L "$ROOT/out/$leaf" ] || return 1
     local dir="$ROOT/out/$leaf"
     if [ -d "$dir" ]; then
-        [ ! -L "$dir/.profile-id" ] && [ -f "$dir/.profile-id" ] &&
-            [ "$(<"$dir/.profile-id")" = "$1" ] || return 1
+        # Older builds deleted .profile-id on rebuild. The profile's own output
+        # marker still names this folder, so accept it and heal the marker
+        # instead of refusing an output folder the user built yesterday. A
+        # marker owned by another profile, or a symlink, is always refused.
+        if [ -e "$dir/.profile-id" ] || [ -L "$dir/.profile-id" ]; then
+            [ ! -L "$dir/.profile-id" ] && [ -f "$dir/.profile-id" ] &&
+                printf '%s\n' "$1" | cmp -s - "$dir/.profile-id" || return 1
+        fi
         [ ! -L "$dir/apks" ] && [ ! -L "$dir/wrap" ] || return 1
     fi
     printf '%s' "$leaf"
@@ -209,6 +215,11 @@ profiles_output() {
             rmdir "$OUT_DIR"
             return 1
         fi
+    elif [ "${1:-}" != lookup ] && [ ! -f "$ROOT/out/$leaf/.profile-id" ]; then
+        # Heal the ownership marker of an existing build without failing the
+        # open/build on a read-only folder; the output marker still proves
+        # which profile owns it.
+        printf '%s\n' "$id" > "$ROOT/out/$leaf/.profile-id" 2>/dev/null || true
     fi
     OUT_REL="out/$leaf"
     OUT_DIR="$ROOT/$OUT_REL"
@@ -224,7 +235,24 @@ profiles_move_output() {
     if [ -L "$ROOT/out/$leaf" ] || [ ! "$ROOT/out/$old" -ef "$ROOT/out/$leaf" ]; then
         leaf="$(profiles_free_leaf "$name")" || return 1
     fi
-    mv -T "$ROOT/out/$old" "$ROOT/out/$leaf" || return 1
+    if [ "$ROOT/out/$old" -ef "$ROOT/out/$leaf" ]; then
+        # Case-only rename on a case-insensitive filesystem (Windows): a
+        # direct move sees the same folder, so go through a temporary name.
+        local tmp="$ROOT/out/.rename.$id.$$"
+        mv -T "$ROOT/out/$old" "$tmp" || return 1
+        if ! mv -T "$tmp" "$ROOT/out/$leaf"; then
+            mv -T "$tmp" "$ROOT/out/$old" 2>/dev/null || true
+            return 1
+        fi
+    else
+        mv -T "$ROOT/out/$old" "$ROOT/out/$leaf" || return 1
+    fi
+    if [ ! -f "$ROOT/out/$leaf/.profile-id" ]; then
+        if ! printf '%s\n' "$id" > "$ROOT/out/$leaf/.profile-id" 2>/dev/null; then
+            mv -T "$ROOT/out/$leaf" "$ROOT/out/$old"
+            return 1
+        fi
+    fi
     if ! printf '%s\n' "$leaf" | profiles_put "$PROFILES_DIR/$id/output"; then
         mv -T "$ROOT/out/$leaf" "$ROOT/out/$old"
         return 1
@@ -254,7 +282,9 @@ profiles_identity() {
 
 # Replace whole trees, never merge: a missing service is a saved choice too.
 PROFILES_TREES=(src/module src/vendor src/.disabled/module src/.disabled/vendor
-    src/framework/res/xml/power_profile.xml src/.disabled/framework/res/xml/power_profile.xml)
+    src/framework/res/xml/power_profile.xml src/.disabled/framework/res/xml/power_profile.xml
+    src/framework/res/values/custom.xml src/.disabled/framework/res/values/custom.xml
+    src/systemui/res/values/custom.xml src/.disabled/systemui/res/values/custom.xml)
 
 profiles_copy_files() {
     local from="$1" to="$2" path
@@ -273,11 +303,27 @@ profiles_defaults() {
     local to="$1" templates="$ROOT/stuff/templates/recoveries"
     local defaults="$templates/_profile" path
     for path in src/module/addons.conf src/module/fod/{main.go,stub_other.go,xiaomi-fod} \
-        src/vendor/README.md src/framework/res/xml/power_profile.xml; do
+        src/vendor/README.md src/framework/res/xml/power_profile.xml \
+        src/framework/res/values/custom.xml src/systemui/res/values/custom.xml; do
         [ -f "$defaults/$path" ] || { echo "profiles: missing default $path" >&2; return 1; }
     done
     profiles_copy_files "$defaults" "$to" || return 1
     cp "$templates/sepolicy.rule" "$to/src/module/"
+}
+
+# Profiles saved before custom.xml became per-profile files get the clean
+# template on their next switch: the previous profile's custom values must not
+# leak into an old profile with no custom file of its own.
+profiles_default_custom() {
+    local to="$1" defaults="$ROOT/stuff/templates/recoveries/_profile" path
+    for path in src/framework/res/values/custom.xml src/systemui/res/values/custom.xml; do
+        if [ -e "$to/$path" ] || [ -L "$to/$path" ]; then
+            continue
+        fi
+        [ -f "$defaults/$path" ] || { echo "profiles: missing default $path" >&2; return 1; }
+        mkdir -p "$to/${path%/*}" || return 1
+        cp "$defaults/$path" "$to/$path" || return 1
+    done
 }
 
 # Stage all copies before moving any originals. On a failed move or marker
@@ -312,6 +358,7 @@ profiles_replace() (
         mkdir -p "$dest/src/.disabled" || return 1
         if [ -d "$from/files/src" ]; then
             profiles_copy_files "$from/files" "$tmp/new" || return 1
+            profiles_default_custom "$tmp/new" || return 1
         elif [ -e "$from/files" ]; then
             printf 'profiles: damaged files in %s\n' "$id" >&2
             return 1
@@ -357,7 +404,8 @@ profiles_initialize() {
     if [ "${2:-}" = initial ]; then
         if [ -f "$ROOT/config.env" ]; then src="$ROOT/config.env"
         elif [ -f "$ROOT/stuff/backups/config.env" ]; then src="$ROOT/stuff/backups/config.env"; fi
-        cp "$src" "$dir/config.env" && profiles_copy_files "$ROOT" "$dir/files" && profiles_set_active "$id"
+        cp "$src" "$dir/config.env" && profiles_copy_files "$ROOT" "$dir/files" &&
+            profiles_default_custom "$dir/files" && profiles_set_active "$id"
     else
         cp "$src" "$dir/config.env" && profiles_defaults "$dir/files" && profiles_replace "$ROOT" "$dir" "$id"
     fi
@@ -515,7 +563,7 @@ profiles_rename() {
     printf '%s\n' "$name" | profiles_put "$(profiles_name_file "$id")" || return 1
     if ! profiles_move_output "$id" "$name"; then
         printf '%s\n' "$previous" | profiles_put "$(profiles_name_file "$id")"
-        echo 'profiles: cannot rename the output folder' >&2
+        echo 'profiles: cannot rename the output folder (close any window using it, then try again)' >&2
         return 1
     fi
     if [ "$id" = p1 ]; then : > "$PROFILES_DIR/$id/name-set"; fi

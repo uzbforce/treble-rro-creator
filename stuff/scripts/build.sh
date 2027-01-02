@@ -548,9 +548,9 @@ ok "Platform JAR: ${PLATFORM_JAR}"
 step "Cleaning previous build"
 rm -f "${OVERLAY_NAME}.apk" "${OVERLAY_NAME}-systemui.apk" "${OVERLAY_NAME}-ksu.zip" "${OVERLAY_NAME}-hardware-overlay.zip"
 rm -rf "$BUILD_DIR"
-# Keep wrapped test modules on rebuild.
+# Keep wrapped test modules and the profile ownership marker on rebuild.
 select_output || exit 1
-find "$OUT_DIR" -mindepth 1 -maxdepth 1 ! -name wrap -exec rm -rf {} +
+find "$OUT_DIR" -mindepth 1 -maxdepth 1 ! -name wrap ! -name .profile-id -exec rm -rf {} +
 mkdir -p "$BUILD_REL/compiled" "$BUILD_REL/apk" "$BUILD_REL/systemui" "$OUT_DIR/apks"
 ok "Build directory cleaned"
 

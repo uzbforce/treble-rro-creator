@@ -2,11 +2,11 @@
 # =============================================================================
 # Generate the resource XML into a directory of its own (for the tests)
 # =============================================================================
-# The build writes src/framework/res/values/generated.xml and
-# src/systemui/res/values/generated.xml, and both are gitignored — they are
-# build artifacts. A fresh clone therefore has nothing for the manifest tests to
-# read, and using the checkout's config.env would make the result depend on the
-# machine the tests run on.
+# The build writes resource XML files by type (values/bools.xml,
+# values/dimens.xml, values/strings.xml, ...), and they are gitignored — they
+# are build artifacts. A fresh clone therefore has nothing for the manifest
+# tests to read, and using the checkout's config.env would make the result
+# depend on the machine the tests run on.
 #
 # So generate the files the manifest is built from, from a fixed config, into a
 # temporary tree:

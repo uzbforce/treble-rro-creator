@@ -459,6 +459,82 @@ func TestCheckVintfManifest(t *testing.T) {
 	}
 }
 
+func TestGeneratedResourceFilesAreReadOnly(t *testing.T) {
+	root, src := testClone(t)
+	app := &App{root: root}
+	generated := map[string]bool{
+		"framework/res/values/bools.xml":              true,
+		"framework/res/values/strings.xml":            true,
+		"framework/res/values-land/dimens.xml":        true,
+		"systemui/res/values/drawables.xml":           true,
+		"systemui/res/values-xxhdpi-v4/drawables.xml": true,
+	}
+	editable := []string{
+		"framework/res/values/custom.xml",
+		"systemui/res/values/custom.xml",
+		"framework/res/values/config.xml",
+		"framework/res/xml/power_profile.xml",
+	}
+	for rel := range generated {
+		writeTestFile(t, filepath.Join(src, filepath.FromSlash(rel)), "<resources>\n</resources>\n")
+	}
+	for _, rel := range editable {
+		writeTestFile(t, filepath.Join(src, filepath.FromSlash(rel)), "<resources>\n</resources>\n")
+	}
+
+	state := listFiles(src)
+	seen := map[string]bool{}
+	for _, e := range state.Entries {
+		if e.Dir {
+			continue
+		}
+		seen[e.Path] = true
+		if want := generated[e.Path]; e.Generated != want {
+			t.Fatalf("%s generated=%v, want %v", e.Path, e.Generated, want)
+		}
+	}
+	for rel := range generated {
+		if !seen[rel] {
+			t.Fatalf("listFiles did not list %s", rel)
+		}
+	}
+	for _, rel := range editable {
+		if !seen[rel] {
+			t.Fatalf("listFiles did not list %s", rel)
+		}
+	}
+
+	for rel := range generated {
+		rec := call(t, app.handleFileWrite, "POST", "/api/files/write", map[string]any{"path": rel, "text": "<resources/>"})
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("writing generated %s: status %d, want 409 (%s)", rel, rec.Code, rec.Body.String())
+		}
+		rec = call(t, app.handleFileToggle, "POST", "/api/files/toggle", map[string]any{"path": rel, "disabled": false})
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("toggling generated %s: status %d, want 409", rel, rec.Code)
+		}
+		rec = call(t, app.handleFileDelete, "POST", "/api/files/delete", map[string]any{"path": rel, "disabled": false})
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("deleting generated %s: status %d, want 409", rel, rec.Code)
+		}
+	}
+	for _, rel := range []string{"framework/res/values/custom.xml", "systemui/res/values/custom.xml"} {
+		rec := call(t, app.handleFileWrite, "POST", "/api/files/write", map[string]any{"path": rel, "text": "<resources/>\n"})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("writing custom %s: status %d (%s)", rel, rec.Code, rec.Body.String())
+		}
+		rec = call(t, app.handleFileRead, "GET", "/api/files/read?path="+rel, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("reading custom %s: status %d", rel, rec.Code)
+		}
+		var content FileContent
+		decodeBody(t, rec, &content)
+		if content.Generated {
+			t.Fatalf("custom %s must not be marked generated", rel)
+		}
+	}
+}
+
 func TestCheckForPicksTheRightChecker(t *testing.T) {
 	if checkFor("module/sepolicy.rule", "allow a b:file read;") == nil {
 		t.Fatal("sepolicy.rule was not recognised")
@@ -466,7 +542,7 @@ func TestCheckForPicksTheRightChecker(t *testing.T) {
 	if checkFor("vendor/etc/vintf/manifest/fp.xml", "<manifest/>") == nil {
 		t.Fatal("a VINTF fragment was not recognised")
 	}
-	if checkFor("framework/res/values/config.xml", "<resources/>") != nil {
+	if checkFor("framework/res/values/custom.xml", "<resources/>") != nil {
 		t.Fatal("an ordinary resource XML should not be treated as a manifest")
 	}
 }

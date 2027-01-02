@@ -535,8 +535,14 @@ func profileOutput(root string) string {
 			return ""
 		}
 	}
+	// Older builds deleted .profile-id on rebuild. The active profile's own
+	// output marker already names this folder, so a missing marker is allowed
+	// (and healed by profiles.sh); a marker for another profile is not.
 	owner, err := os.ReadFile(filepath.Join(path, ".profile-id"))
-	if err != nil || string(owner) != id+"\n" {
+	if err != nil && !os.IsNotExist(err) {
+		return ""
+	}
+	if err == nil && string(owner) != id+"\n" {
 		return ""
 	}
 	return path

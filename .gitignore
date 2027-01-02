@@ -12,13 +12,26 @@ out/
 # resource-table writer is tested against a real overlay APK (tests/run.sh).
 !tests/fixtures/*.apk
 
-# Auto-generated during the build
+# Auto-generated during the build. The per-type resource XML files are written
+# from config.env on every build; values/custom.xml is the user's file and is
+# tracked, so it is not in this list.
 AndroidManifest.xml
 module.prop
 Android.mk
+src/framework/res/values/arrays.xml
+src/framework/res/values/bools.xml
+src/framework/res/values/dimens.xml
+src/framework/res/values/integers.xml
+src/framework/res/values/strings.xml
 src/framework/res/values/generated.xml
+src/framework/res/values-land/dimens.xml
 src/framework/res/values-land/generated.xml
+src/systemui/res/values/bools.xml
+src/systemui/res/values/colors.xml
+src/systemui/res/values/dimens.xml
+src/systemui/res/values/drawables.xml
 src/systemui/res/values/generated.xml
+src/systemui/res/values-*-v4/drawables.xml
 src/systemui/res/values-*-v4/generated.xml
 
 # Backups (config.env, module scripts, extracted vendor files)
