@@ -130,16 +130,16 @@ PowerShell profile may have a conflicting alias; use `cmd /c build.cmd`.
 
 | Want to remove | Delete |
 |---|---|
-| Build output and APKs | `build.cmd clean` (or delete `stuff/build/` and `out/`) |
+| Build output and APKs | `build.cmd clean` (or delete `stuff/build/` and `out/<profile>/`) |
 | The downloaded toolchain | delete `stuff/tools/` |
 | Everything, start over | `build.cmd clean --all` |
 
 `clean --all` copies `config.env`, the module scripts and `src/vendor/` into
-`stuff/backups/` first, then puts `config.env` and `src/module/sepolicy.rule` back to
+`stuff/profiles/<id>/backups/` for the active profile. If you have no profiles,
+it uses `stuff/backups/`. It then restores `config.env` and `src/module/sepolicy.rule` to
 the version this clone shipped with — `git checkout` for a tracked file, and the
 bundled copy in `stuff/templates/recoveries/` only when there is no `.git` (a zip
-download). Either way the restored file is the current one, not a copy that
-froze at some older commit, and your own version stays in `stuff/backups/`.
+download). The backup folder keeps your own version.
 
 ---
 

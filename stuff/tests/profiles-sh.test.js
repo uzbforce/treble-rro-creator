@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -25,7 +25,8 @@ const scripts = join(root, 'stuff', 'scripts');
 function workspace() {
   const d = mkdtempSync(join(tmpdir(), 'profiles-'));
   mkdirSync(join(d, 'stuff', 'scripts'), { recursive: true });
-  for (const name of ['profiles.sh', 'config-edit.sh']) {
+  cpSync(join(root, 'stuff/templates/recoveries'), join(d, 'stuff/templates/recoveries'), { recursive: true });
+  for (const name of ['profiles.sh', 'common.sh', 'config-edit.sh', 'zip.sh']) {
     copyFileSync(join(scripts, name), join(d, 'stuff', 'scripts', name));
   }
   writeFileSync(
@@ -50,6 +51,123 @@ function run(d, snippet) {
 }
 
 const cfgOf = (d, id) => readFileSync(join(d, 'stuff', 'profiles', id, 'config.env'), 'utf8');
+
+test('first profile waits for both settings, moves its builds once and respects manual names', () => {
+  const r = run(workspace(), `
+    set -eu
+    cp config.env ready
+    echo 'DEVICE_MANUFACTURER="<manufacturer>"' > config.env
+    echo 'DEVICE_MODEL="<model>"' >> config.env
+    profiles_ensure
+    profiles_output
+    touch "$OUT_REL/old.zip"
+    echo 'DEVICE_MANUFACTURER=Xiaomi' > config.env
+    echo 'DEVICE_MODEL="<model>"' >> config.env
+    profiles_ensure
+    [ "$(profiles_name p1)" = 'Profile #1' ]
+    cp ready config.env
+    profiles_ensure
+    [ -f 'out/Xiaomi Redmi Note 17/old.zip' ]
+    echo 'DEVICE_MANUFACTURER=Other' > config.env
+    echo 'DEVICE_MODEL=Phone' >> config.env
+    profiles_ensure
+    [ "$(profiles_name p1)" = 'Xiaomi Redmi Note 17' ]
+    profiles_rename p1 'Profile #1'
+    profiles_ensure
+    [ "$(profiles_name p1)" = 'Profile #1' ]
+  `);
+  assert.equal(r.status, 0, r.stderr);
+});
+
+test('device naming avoids duplicates and does not restart when p1 is reused', () => {
+  const r = run(workspace(), `
+    set -eu
+    mv config.env ready
+    touch config.env
+    profiles_ensure
+    profiles_new 'Xiaomi Redmi Note 17'
+    profiles_switch p1
+    cp ready config.env
+    profiles_ensure
+    [ "$(profiles_name p1)" = 'Profile #1' ]
+    profiles_switch p2
+    profiles_delete p1
+    cp ready config.env
+    profiles_rename p2 Custom
+    profiles_new ''
+    profiles_ensure
+    [ "$(profiles_name p1)" = 'Profile #1' ]
+  `);
+  assert.equal(r.status, 0, r.stderr);
+});
+
+test('new profiles start clean and switches restore both power files and device files', () => {
+  const r = run(workspace(), `
+    set -eu
+    profiles_ensure
+    test "$(profiles_name p1)" = 'Xiaomi Redmi Note 17' || exit 9
+    mkdir -p src/module src/vendor/bin/hw src/.disabled/module
+    echo udfps > src/module/service.sh
+    chmod +x src/module/service.sh
+    echo hal > src/vendor/bin/hw/fingerprint
+    echo disabled > src/.disabled/module/customize.sh
+    echo first > src/module/addons.conf
+    echo first > config.env
+    power=framework/res/xml/power_profile.xml
+    mkdir -p src/{,.disabled/}framework/res/xml
+    echo live > src/$power
+    echo disabled > src/.disabled/$power
+    profiles_new Second
+    cmp config.env stuff/templates/recoveries/config.env
+    cmp src/$power stuff/templates/recoveries/_profile/src/$power
+    test ! -e src/.disabled/$power
+    test ! -e src/module/service.sh
+    test ! -e src/vendor/bin/hw/fingerprint
+    test ! -e src/.disabled/module/customize.sh
+    cmp src/module/addons.conf stuff/templates/recoveries/_profile/src/module/addons.conf
+    rm src/$power
+    echo second > src/module/addons.conf
+    echo second > config.env
+    profiles_switch p1
+    test -x src/module/service.sh
+    test "$(<src/module/service.sh)" = udfps
+    test -f src/vendor/bin/hw/fingerprint
+    test -f src/.disabled/module/customize.sh
+    test "$(<src/module/addons.conf)" = first
+    test "$(<src/$power)" = live
+    test "$(<src/.disabled/$power)" = disabled
+    test "$(<config.env)" = first
+    profiles_switch p2
+    test ! -e src/$power
+    test ! -e src/module/service.sh
+    test ! -e src/vendor/bin/hw/fingerprint
+    test ! -e src/.disabled/module/customize.sh
+    test "$(<src/module/addons.conf)" = second
+    test "$(<config.env)" = second
+  `);
+  assert.equal(r.status, 0, r.stderr);
+});
+
+test('old config-only profiles do not inherit services; marker failure rolls back', () => {
+  const r = run(workspace(), `
+    set -eu
+    mkdir -p src/module stuff/profiles/p2
+    echo old > stuff/profiles/p2/config.env
+    echo custom > src/module/service.sh
+    profiles_new_with First initial
+    (profiles_set_active() { return 1; }; profiles_new Broken) && exit 8
+    test ! -e stuff/profiles/p3
+    (profiles_set_active() { return 1; }; profiles_switch p2) && exit 9
+    test "$(profiles_active)" = p1
+    test -f src/module/service.sh
+    cmp config.env stuff/profiles/p1/config.env
+    profiles_switch p2
+    test ! -e src/module/service.sh
+    profiles_switch p1
+    test "$(<src/module/service.sh)" = custom
+  `);
+  assert.equal(r.status, 0, r.stderr);
+});
 
 test('two profiles cannot share a name, whatever the case or spacing', () => {
   const d = workspace();
@@ -94,7 +212,32 @@ test('a profile whose config.env is gone is not switched to', () => {
   );
   assert.equal(r.status, 1);
   assert.match(r.stderr, /has no config\.env/);
-  assert.match(readFileSync(join(d, 'config.env'), 'utf8'), /DEVICE_CODENAME=zephyr/);
+  assert.equal(readFileSync(join(d, 'config.env'), 'utf8'), readFileSync(join(d, 'stuff/templates/recoveries/config.env'), 'utf8'));
+});
+
+test('config recovery handles missing markers and reused ids', () => {
+  const r = run(workspace(), `
+    set -eu
+    source stuff/scripts/common.sh
+    ensure_config
+    profiles_ensure
+    profiles_new Second
+    echo second > config.env
+    ensure_config
+    rm config.env
+    ensure_config
+    test "$(<config.env)" = second
+    profiles_switch p1
+    profiles_delete p2
+    profiles_new Third
+    rm config.env
+    ensure_config
+    cmp config.env stuff/templates/recoveries/config.env
+    rm config.env stuff/profiles/active
+    if seed_config; then exit 8; fi
+    test ! -e config.env
+  `);
+  assert.equal(r.status, 0, r.stderr);
 });
 
 // The marker is the only thing saying which profile config.env belongs to. When
@@ -187,18 +330,53 @@ test('a new profile claims its folder without tripping over its own name', () =>
   assert.match(r.stdout, /^Profile #2,Profile #3,$/m);
 });
 
-test('switching says out/ still holds the previous build', () => {
-  const d = workspace();
-  const r = run(
-    d,
-    [
-      'profiles_new_with "Pixel" >/dev/null || exit 9',
-      'mkdir -p out && : > out/treble-overlay-x-ksu.zip',
-      'profiles_switch p1',
-    ].join('\n')
-  );
+test('output follows rename and never takes legacy or deleted profile builds', () => {
+  const r = run(workspace(), `
+    set -eu
+    mkdir -p out/Pixel
+    touch out/Pixel/legacy.zip out/old-ksu.zip
+    profiles_new_with Pixel
+    profiles_output
+    test "$OUT_REL" = 'out/Pixel (2)'
+    touch "$OUT_DIR/first-ksu.zip"
+    profiles_new 'Phone: 2/Pro'
+    profiles_output
+    test "$OUT_REL" = 'out/Phone_ 2_Pro'
+    test ! -e "$OUT_DIR/first-ksu.zip"
+    profiles_rename p1 'Pixel 8'
+    test -f 'out/Pixel 8/first-ksu.zip'
+    profiles_delete p1
+    profiles_new 'Pixel 8'
+    profiles_output
+    test "$OUT_REL" = 'out/Pixel 8 (2)'
+    test -f 'out/Pixel 8/first-ksu.zip'
+    test -f out/Pixel/legacy.zip
+    test -f out/old-ksu.zip
+    profiles_rename p1 '../CON'
+    profiles_output
+    test "$OUT_REL" = out/_CON
+    echo '..' > stuff/profiles/p1/output
+    if profiles_output; then exit 9; fi
+  `);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stderr, /out\/ still holds the previous build \(1 zip\)/);
+});
+
+test('lookup is read-only for outputs and rejects another profile’s folder', () => {
+  const r = run(workspace(), `
+    set -eu
+    profiles_new_with Pixel
+    profiles_output lookup
+    test ! -e out
+    profiles_output
+    profiles_new Galaxy
+    echo Pixel > stuff/profiles/p2/output
+    if profiles_output; then exit 9; fi
+    rm stuff/profiles/p2/output
+    profiles_output
+    ln -s ../Pixel "$OUT_DIR/apks"
+    if profiles_output; then exit 8; fi
+  `);
+  assert.equal(r.status, 0, r.stderr);
 });
 
 test('an id is not a path: nothing outside stuff/profiles is touched', () => {

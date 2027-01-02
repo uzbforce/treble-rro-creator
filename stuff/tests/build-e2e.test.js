@@ -62,7 +62,7 @@ case "$verb" in
     done
     [ -n "$out" ] || exit 1
     mkdir -p "$(dirname "$out")" || exit 1
-    printf 'fake-apk' > "$out"
+    zip -qj - stuff/build/AndroidManifest.xml > "$out" || exit 1
     ;;
   dump)
     # framework_resource_index() needs at least one parsable entry, otherwise the
@@ -129,7 +129,7 @@ function run(cmd, opts = {}) {
 function copyRepo(dest) {
   // tar because it excludes with one flag and needs no rsync on Windows.
   const tar = run(
-    `tar -cf - --exclude=.git --exclude=out --exclude=build --exclude=stuff/tools . \
+    `tar -cf - --exclude=.git --exclude=out --exclude=build --exclude=stuff/tools --exclude=stuff/profiles --exclude=stuff/backups --exclude=./config.env . \
         | tar -C ${JSON.stringify(dest)} -xf -`,
     { cwd: root }
   );
@@ -144,10 +144,11 @@ test('a full build runs against a fake toolchain and produces the three zips',
     fakeTools(join(tmp, 'stuff', 'tools'));
 
     // A stable device name: the committed config.env is the placeholder template
-    // and the assertions below look for out/<overlay>-ksu.zip by pattern, but the
+    // and the assertions below look for out/<profile>/<overlay>-ksu.zip by pattern, but the
     // module id also ends up inside the zip, so pin it.
     const cfg = run(
-      `sed -i -e 's|^DEVICE_CODENAME=.*|DEVICE_CODENAME="zephyr"|' \
+      `cp stuff/templates/recoveries/config.env config.env && sed -i -e 's|^DEVICE_CODENAME=.*|DEVICE_CODENAME="zephyr"|' \
+              -e 's|^DEVICE_MODEL=.*|DEVICE_MODEL="Redmi Note 17"|' \
               -e 's|^DEVICE_MANUFACTURER=.*|DEVICE_MANUFACTURER="Xiaomi"|' config.env`,
       { cwd: tmp }
     );
@@ -169,14 +170,16 @@ test('a full build runs against a fake toolchain and produces the three zips',
 
     // Guard against a build that exits 0 early: these lines only print at the end
     // of the pipeline, after signing and packaging.
-    assert.match(log, /Module packaged: out\/.*-ksu\.zip/, 'the build stopped before packaging');
+    assert.match(log.replace(/\s+/g, ' '), /Module packaged: out\/Xiaomi Redmi Note 17\/treble-overlay-xiaomi-zephyr-ksu\.zip/, 'the build stopped before packaging');
     assert.match(log, /Hardware Overlay TEST module created/, 'the test module was not built');
 
     // Nothing may be downloaded on this path: the toolchain is "complete" as far
     // as the build can tell, and every file it needs is already there.
     assert.doesNotMatch(log, /Downloading/, 'the build tried to download something');
 
-    const out = readdirSync(join(tmp, 'out'));
+    assert.deepEqual(readdirSync(join(tmp, 'out')), ['Xiaomi Redmi Note 17']);
+    const profileDir = join(tmp, 'out', 'Xiaomi Redmi Note 17');
+    const out = readdirSync(profileDir);
     const zips = out.filter((f) => f.endsWith('.zip'));
     assert.ok(zips.some((f) => f.endsWith('-ksu.zip')), `no module zip in out/: ${zips}`);
     assert.ok(zips.some((f) => f.endsWith('-hardware-overlay.zip')), `no overlay repo zip: ${zips}`);
@@ -188,7 +191,7 @@ test('a full build runs against a fake toolchain and produces the three zips',
 
     // What has to be in the flashable module, or the install does nothing:
     // the overlay APK, the module metadata, both boot scripts and the WebUI.
-    const moduleZip = join(tmp, 'out', zips.find((f) => f.endsWith('-ksu.zip')));
+    const moduleZip = join(profileDir, zips.find((f) => f.endsWith('-ksu.zip')));
     if (have('unzip')) {
       const list = run(`unzip -Z1 ${JSON.stringify(moduleZip)}`);
       assert.equal(list.status, 0, `unzip failed: ${list.stderr}`);
@@ -202,4 +205,17 @@ test('a full build runs against a fake toolchain and produces the three zips',
       assert.ok(has(/^webroot\/index\.html$/), 'webroot/index.html missing');
       assert.ok(has(/^webroot\/apply\.sh$/), 'webroot/apply.sh missing');
     }
+    const isolation = run(`
+      set -e
+      bash build.sh profiles new 'Second phone'
+      cmp config.env stuff/templates/recoveries/config.env
+      if bash build.sh install -y >install.log 2>&1; then exit 9; fi
+      grep -F 'nothing to install: out/Second phone/' install.log
+      bash build.sh wrap --overlay out/'Xiaomi Redmi Note 17'/apks/treble-overlay-xiaomi-zephyr.apk -y
+      test -f out/'Second phone'/wrap/*.zip
+      bash build.sh clean -y
+      test ! -e 'out/Second phone'
+      test -f out/'Xiaomi Redmi Note 17'/*-ksu.zip
+    `, { cwd: tmp });
+    assert.equal(isolation.status, 0, isolation.stdout + isolation.stderr);
   });

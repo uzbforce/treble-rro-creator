@@ -32,7 +32,7 @@ has_vendor_files() {
 
 list_artifacts() {
     [ -d "$BUILD_DIR" ] && echo "stuff/build/  ($(fmt_size "$BUILD_DIR"))"
-    [ -d "$OUT_DIR" ] && echo "out/  ($(fmt_size "$OUT_DIR"))"
+    [ -d "$OUT_DIR" ] && echo "$OUT_REL/  ($(fmt_size "$OUT_DIR"))"
     local f
     for f in AndroidManifest.xml module.prop Android.mk; do
         [ -f "$ROOT/$f" ] && echo "$f  (legacy auto-generated)"
@@ -66,7 +66,7 @@ do_backup() {
 
     echo ""
     if $backed_up; then
-        info "Backup saved to stuff/backups/"
+        info "Backup saved to ${BACKUP_DIR#"$ROOT/"}/"
     else
         info "Nothing to back up"
     fi
@@ -80,8 +80,11 @@ remove_build_output() {
         ok "Removed: stuff/build/"
     fi
     if [ -d "$OUT_DIR" ]; then
-        rm -rf "$OUT_DIR"
-        ok "Removed: out/"
+        [ "$(profiles_active)" = "$clean_profile" ] &&
+            [ "$(profiles_output_leaf "$clean_profile")" = "${OUT_REL#out/}" ] || exit 1
+        rm -rf "$OUT_DIR" || exit 1
+        rm -f "$PROFILES_DIR/$clean_profile/output" || exit 1
+        ok "Removed: $OUT_REL/"
     fi
     local f
     for f in AndroidManifest.xml module.prop Android.mk; do
@@ -114,6 +117,9 @@ restore_templates() {
 # ---------------------------------------------------------------------------
 # Header and current state
 # ---------------------------------------------------------------------------
+select_output lookup || exit 1
+clean_profile="$(profiles_active)"
+select_backup || exit 1
 banner "Treble Overlay — Cleanup"
 
 echo -e "  ${BOLD}Current state${NC}"
@@ -143,7 +149,7 @@ if [ "$CLEAN_ALL" != "true" ]; then
         echo -e "  ${BOLD}What should be removed?${NC}"
         echo ""
         echo -e "    ${BOLD}[1]${NC} ${GREEN}Build output only${NC}"
-        echo "        stuff/build/, out/, generated manifests. Keeps config.env and device files."
+        echo "        stuff/build/, $OUT_REL/, generated manifests. Keeps config.env and device files."
         echo "        Safe to run at any time."
         echo ""
         echo -e "    ${BOLD}[2]${NC} ${RED}Everything (start over)${NC}"
@@ -166,12 +172,12 @@ fi
 if [ "$CLEAN_ALL" = "true" ] && ! $ASSUME_YES; then
     echo ""
     echo -e "  ${RED}${BOLD}This will delete:${NC}"
-    echo "    • stuff/build/, out/ and generated manifests"
+    echo "    • stuff/build/, $OUT_REL/ and generated manifests"
     echo "    • src/vendor/ contents ($(count_files "$VENDOR_DIR") files)"
     echo "    • config.env"
     echo "    • src/module/customize.sh, service.sh, sepolicy.rule"
     echo ""
-    echo "  Everything is copied to stuff/backups/ first. config.env and sepolicy.rule are"
+    echo "  Everything is copied to ${BACKUP_DIR#"$ROOT/"}/ first. config.env and sepolicy.rule are"
     echo "  restored to the version this clone shipped with (git checkout, or the"
     echo "  bundled copy when there is no .git); module scripts are generated again"
     echo "  at build time."
@@ -228,7 +234,7 @@ if [ "$CLEAN_ALL" = "true" ]; then
     echo ""
     echo -e "  ${YELLOW}→${NC} Edit config.env for your device, then run: ./build.sh"
     echo -e "  ${YELLOW}→${NC} Vendor files are explained in docs/device-extraction.md"
-    echo -e "  ${YELLOW}→${NC} Your previous files are in stuff/backups/"
+    echo -e "  ${YELLOW}→${NC} Your previous files are in ${BACKUP_DIR#"$ROOT/"}/"
 else
     echo -e "  ${GREEN}${BOLD}Build output removed.${NC}"
     echo ""

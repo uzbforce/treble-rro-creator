@@ -74,6 +74,30 @@ func TestEnsureConfigFileLeavesAnExistingConfigAlone(t *testing.T) {
 	}
 }
 
+func TestProfileRecovery(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "stuff/backups/config.env"), "legacy")
+	writeFile(t, filepath.Join(root, "stuff/profiles/p2/config.env"), "snapshot")
+	ensureConfigFile(root)
+	if fileExists(filepath.Join(root, "config.env")) {
+		t.Fatal("restored without a marker")
+	}
+	writeFile(t, filepath.Join(root, "stuff/profiles/active"), "p2\n")
+	ensureConfigFile(root)
+	if readConfig(root) != "snapshot" {
+		t.Fatal("wrong profile snapshot")
+	}
+	writeFile(t, filepath.Join(root, "config.env"), "edited")
+	ensureConfigFile(root)
+	if err := os.Remove(filepath.Join(root, "config.env")); err != nil {
+		t.Fatal(err)
+	}
+	ensureConfigFile(root)
+	if readConfig(root) != "edited" {
+		t.Fatal("wrong profile backup")
+	}
+}
+
 func TestEnsureConfigFileInventsNothing(t *testing.T) {
 	root := t.TempDir()
 	ensureConfigFile(root)

@@ -78,13 +78,13 @@ WebView2 on Windows, WebKitGTK on Linux.
 
 | Button | Runs | Use it when |
 |---|---|---|
-| **Build** | `build.sh build -y` | normal build; writes `out/*.zip` and `out/apks/*.apk` |
+| **Build** | `build.sh build -y` | normal build; writes `out/<profile>/*.zip` and `out/<profile>/apks/*.apk` |
 | **Dry run** | `build.sh --dry-run -y` | see which resources `config.env` emits, build nothing |
 | **Check** | `build.sh check -y` | validate `config.env` before spending a build on it |
 | **Doctor** | `build.sh doctor -y` | something is missing; find what |
 | **Setup** | `build.sh setup -y` | install or repair the Android build tools (asks for the sudo password when it needs it) |
-| **Clean** | `build.sh clean -y` | discard `out/` (tick `--all` to also drop config and device files) |
-| **Wrap** | `build.sh wrap --overlay … --systemui … -y` | pack APKs you already have into `out/wrap/`, compiling nothing |
+| **Clean** | `build.sh clean -y` | discard `out/<profile>/` (tick `--all` to also drop config and device files) |
+| **Wrap** | `build.sh wrap --overlay … --systemui … -y` | pack APKs you already have into `out/<profile>/wrap/`, compiling nothing |
 
 The **Wrap** tab takes an overlay APK and an optional SystemUI APK, each with a
 **Choose…** button (the dialog is filtered to `*.apk`, but a path can be typed on
@@ -113,13 +113,13 @@ run ends. **Setup** therefore installs rather than printing a command, and
 **Build** repairs a partial toolchain the same way.
 
 The green **Stop** button kills the whole process tree, not just `bash` — a
-cancelled build does not leave `aapt2` writing into `out/`.
+cancelled build does not leave `aapt2` writing into `out/<profile>/`.
 
 Downloads move while they happen: pacman (and `adb pull`) repaint one line with
 carriage returns, and the pane updates that line in place as each chunk arrives
 instead of showing it only once the retrieval ends.
 
-**Last build** — what `out/` holds — sits folded at the bottom of the Build
+**Last build** — what `out/<profile>/` holds — sits folded at the bottom of the Build
 pane. It opens itself when a build finishes and stays out of the way otherwise,
 so the window no longer opens on a list of files from some earlier run.
 
@@ -346,8 +346,9 @@ On Windows the same flags go through `treble-rro-creator.cmd`.
 
 The scans themselves read the APKs with `aapt2`. If it is not there yet, the app
 runs `./build.sh setup -y` first, which is the installer a build uses: apt on
-Debian/Ubuntu, pacman on Arch, pkg on Termux, and a download into
-`stuff/tools/` on Windows or where no package manager is available.
+Debian/Ubuntu, pacman on Arch and pkg on Termux. On x86_64 Linux, if the
+packages lack `aapt2`, `zipalign` or `apksigner`, setup downloads Google's
+Android SDK Build Tools into `stuff/tools/`. Windows also uses a local download.
 
 ## Updates
 
@@ -374,10 +375,10 @@ already the new ones, because they are read from disk on every run.
 ## Profiles
 
 The **Profiles** button next to **Check for updates** is for more than one phone.
-A profile is a name plus a saved `config.env`; exactly one is active, and the
-active one is what the Config tab and every build use. On a fresh clone the list
-is empty — **New profile** saves the current `config.env` as `Profile #1`, which
-you can then rename. Switch, rename and delete are in the same dialog, and each
+A profile saves `config.env`, module files, addons, vendor files and
+`power_profile.xml`, including disabled files. **New profile** saves your
+current setup and opens the blank template with the bundled defaults.
+Save any open edits before switching. Switch, rename and delete are in the same dialog, and each
 row shows the codename and model so you can tell them apart. The first launch
 names and opens one for you, so nothing has to be set up first.
 

@@ -13,7 +13,7 @@
 #   _submission/HOW-TO-SUBMIT.md          (steps, checklist, what changed)
 #   _submission/overlay.mk.lines          (the PRODUCT_PACKAGES lines to add)
 #
-# That tree is packed into out/<overlay>-hardware-overlay.zip by build.sh; a
+# That tree is packed into out/<profile>/<overlay>-hardware-overlay.zip by build.sh; a
 # maintainer merges it into the repo, the GSI builds it, and the device gets the
 # values without installing a module.
 #
@@ -316,7 +316,7 @@ it continues and takes the same tree, but the Doze-off repo is the active one.
 
 ## 1. Test it first (no fork needed)
 
-Flash \`${OVERLAY_NAME}-hardware-overlay-test.zip\` from \`out/\`. It installs
+Flash \`${OVERLAY_NAME}-hardware-overlay-test.zip\` from \`out/<profile>/\`. It installs
 exactly the APKs this source tree builds, into \`/system/product/overlay\`, so a
 broken value shows up before the pull request. Reboot, then check:
 
@@ -429,7 +429,7 @@ only turns on where \`${prop}\` reads \`${value}\`. They come from
 \`config.env\` — if the codename and the match value differ, the submission is
 filed under one device and activates on another, which the repo's tests cannot
 catch and the device will not report. Set both, rebuild, and check the zips in
-\`out/\` are for this phone.
+\`out/<profile>/\` are for this phone.
 
 ## Priority
 

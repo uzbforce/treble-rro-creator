@@ -514,11 +514,40 @@ type OutFile struct {
 	Mod  int64  `json:"mod"`
 }
 
-// listOut lists what the last builds produced, newest first. Two levels is
-// enough for out/*.zip and out/apks/*.apk and keeps a stale out/ from turning
-// into a directory browser.
-func listOut(root string) []OutFile {
+// Read the folder claimed by profiles.sh without running bash on every poll.
+// Never fall back to the shared parent when a profile has no builds.
+func profileOutput(root string) string {
+	profiles := filepath.Join(root, "stuff", "profiles")
+	active, err := os.ReadFile(filepath.Join(profiles, "active"))
+	id := strings.TrimSpace(string(active))
+	if err != nil || len(id) < 2 || len(id) > 7 || id[0] != 'p' || strings.Trim(id[1:], "0123456789") != "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(profiles, id, "output"))
+	leaf := strings.TrimSpace(string(data))
+	if err != nil || !filepath.IsLocal(leaf) || strings.ContainsAny(leaf, `/\:`) || strings.HasPrefix(leaf, ".") {
+		return ""
+	}
 	base := filepath.Join(root, "out")
+	path := filepath.Join(base, leaf)
+	for _, dir := range []string{base, path} {
+		if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+			return ""
+		}
+	}
+	owner, err := os.ReadFile(filepath.Join(path, ".profile-id"))
+	if err != nil || string(owner) != id+"\n" {
+		return ""
+	}
+	return path
+}
+
+// Only list the active profile's top level and its apks/ and wrap/ folders.
+func listOut(root string) []OutFile {
+	base := profileOutput(root)
+	if base == "" {
+		return nil
+	}
 	var files []OutFile
 	_ = filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -529,9 +558,12 @@ func listOut(root string) []OutFile {
 			return nil
 		}
 		if d.IsDir() {
-			if rel != "." && strings.Count(rel, string(filepath.Separator)) >= 1 {
+			if rel != "." && rel != "apks" && rel != "wrap" {
 				return fs.SkipDir
 			}
+			return nil
+		}
+		if rel == ".profile-id" || !d.Type().IsRegular() {
 			return nil
 		}
 		info, infoErr := d.Info()

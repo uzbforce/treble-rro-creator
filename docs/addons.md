@@ -226,7 +226,7 @@ Everything starts in `src/webui/addons.sh`, which the build packs as
 `stuff/tests/addons-sh.test.js` runs the script against a fake `settings`, so a
 live mapping can be tested without a phone; it also runs the resource generators
 and checks what an overlay choice emits. Whether the target framework actually
-has the name is checked by a build: `out/apks/*-overrides.txt` lists every
+has the name is checked by a build: `out/<profile>/*-overrides.txt` lists every
 resource it accepted.
 
 ## Limits

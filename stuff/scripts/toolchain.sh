@@ -80,7 +80,9 @@ net_why() {
             ;;
         *resolve*|*Resolving*|*"name resolution"*|*"Connection refused"*|*"timed out"*|*timeout*)
             echo "  Google could not be reached from here: ${short}"
-            echo "  A stale mirror causes this on Termux — run: termux-change-repo"
+            if $IS_TERMUX; then
+                echo "  A stale mirror causes this on Termux — run: termux-change-repo"
+            fi
             ;;
         "")
             echo "  Neither curl nor wget could download it — install one of them."
@@ -435,9 +437,9 @@ package_install_hint() {
     elif command -v apt-get >/dev/null 2>&1; then
         echo "sudo apt install -y aapt android-sdk-build-tools apksigner android-framework-res zip curl"
     elif command -v pacman >/dev/null 2>&1; then
-        echo "sudo pacman -S --needed android-tools jdk-openjdk zip curl"
+        echo "sudo pacman -S --needed jdk-openjdk zip unzip curl && ./build.sh setup -y"
     elif command -v dnf >/dev/null 2>&1; then
-        echo "sudo dnf install -y android-tools java-17-openjdk zip curl"
+        echo "sudo dnf install -y java-17-openjdk zip unzip curl && ./build.sh setup -y"
     else
         echo "./build.sh setup   (choose 'Manual download')"
     fi
@@ -522,6 +524,14 @@ install_linux_packages() {
         return 1
     fi
 
+    # Arch and Fedora provide the prerequisites, not Android SDK Build Tools.
+    # Do not prompt for sudo when only the local download is needed.
+    if ! command -v apt-get >/dev/null 2>&1 && command -v java >/dev/null &&
+       command -v zip >/dev/null && command -v unzip >/dev/null &&
+       { command -v curl >/dev/null || command -v wget >/dev/null; }; then
+        return 0
+    fi
+
     if ! install_as_root; then
         # One machine-readable line, because the desktop app has no terminal to
         # prompt in: it asks for the password itself and re-runs the command
@@ -570,7 +580,7 @@ install_linux_packages() {
         # --noconfirm even in a terminal: this also runs with no stdin (the
         # desktop app), where pacman's "Proceed with installation?" would be
         # answered by EOF and the transaction would be abandoned.
-        if ${INSTALL_AS_ROOT[@]+"${INSTALL_AS_ROOT[@]}"} pacman -S --needed --noconfirm android-tools jdk-openjdk zip curl; then
+        if ${INSTALL_AS_ROOT[@]+"${INSTALL_AS_ROOT[@]}"} pacman -S --needed --noconfirm android-tools jdk-openjdk zip unzip curl; then
             return 0
         fi
         install_failed
@@ -579,7 +589,7 @@ install_linux_packages() {
 
     if command -v dnf >/dev/null 2>&1; then
         info "Installing Fedora packages (dnf)..."
-        if ${INSTALL_AS_ROOT[@]+"${INSTALL_AS_ROOT[@]}"} dnf install -y android-tools java-17-openjdk zip curl; then
+        if ${INSTALL_AS_ROOT[@]+"${INSTALL_AS_ROOT[@]}"} dnf install -y android-tools java-17-openjdk zip unzip curl; then
             return 0
         fi
         install_failed
@@ -592,8 +602,85 @@ install_linux_packages() {
 # ---------------------------------------------------------------------------
 # Manual install into stuff/tools/ (no root)
 # ---------------------------------------------------------------------------
+# Google's Linux archive includes all three tools and their companion libraries.
+# Keep the SDK layout intact and expose only missing commands in stuff/tools/.
+install_linux_build_tools() {
+    local base="$TOOLS_DIR/android-sdk/build-tools" stage archive dir t
+    local url=https://dl.google.com/android/repository/build-tools_r35_linux.zip
+    # SHA-1 from Google's repository2-3.xml for build-tools;35.0.0, Linux.
+    local checksum=2cfaa0bbb2336e9ec18ed3ecea84fa2e2af607bc
+    if [ "$(uname -m)" != x86_64 ]; then
+        err "Google's Linux Build Tools require x86_64. Install native Android build tools on PATH for $(uname -m)."
+        return 1
+    fi
+    if ! command -v java >/dev/null; then
+        err "Java is missing. Install JDK 17 or newer for apksigner."
+        return 1
+    fi
+    mkdir -p "$base" || return 1
+    stage=$(mktemp -d "$base/.install.XXXXXXXX") || return 1
+    archive="$stage/tools.zip"
+    info "Downloading Android SDK Build Tools 35 for Linux from Google..."
+    if ! net_get "$url" "$archive"; then
+        err "Could not download $url"
+        net_why
+        remove_later "$stage"
+        return 1
+    fi
+    if ! verify_hash "$archive" "$checksum" "Linux Build Tools 35" ||
+       ! unpack_zip "$archive" "$stage/sdk"; then
+        err "Could not verify or extract the Linux Build Tools archive."
+        remove_later "$stage"
+        return 1
+    fi
+    for dir in "$stage/sdk"/*; do [ -f "$dir/aapt2" ] && break; done
+    if [ ! -f "$dir/lib/apksigner.jar" ] || ! chmod +x "$dir"/{aapt2,zipalign,apksigner}; then
+        err "Incomplete Android SDK Build Tools archive."
+        remove_later "$stage"
+        return 1
+    fi
+    local target="$base/treble-35"
+    if [ -e "$target" ]; then
+        mv "$target" "$stage/previous" || { remove_later "$stage"; return 1; }
+    fi
+    if ! mv "$dir" "$target"; then
+        if [ -d "$stage/previous" ] && ! mv "$stage/previous" "$target"; then
+            err "Could not restore the previous SDK. It is in $stage/previous."
+        else
+            remove_later "$stage"
+        fi
+        return 1
+    fi
+    remove_later "$stage"
+    for t in aapt2 zipalign apksigner; do
+        tool_ready "$t" && continue
+        ln -sfn "android-sdk/build-tools/treble-35/$t" "$TOOLS_DIR/$t" || return 1
+        ok "Installed $t in stuff/tools/"
+    done
+    tools_on_path
+}
+
+# Package installation can succeed without providing any SDK commands.
+install_linux_toolchain() {
+    local rc=0
+    install_linux_packages || rc=$?
+    case "$rc" in
+        2|3) return "$rc" ;;
+    esac
+    if $IS_TERMUX; then
+        return "$rc"
+    fi
+    if ! tool_ready aapt2 || ! tool_ready zipalign || ! tool_ready apksigner; then
+        download_manual_tools
+    fi
+}
+
 download_manual_tools() {
     mkdir -p "$TOOLS_DIR"
+    if ! $IS_WINDOWS && ! $IS_TERMUX; then
+        install_linux_build_tools
+        return $?
+    fi
 
     if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
         err "Neither curl nor wget found — install one and re-run: $(package_install_hint)"
@@ -893,8 +980,8 @@ run_doctor() {
         echo "    Fix:      build.cmd          (downloads the Windows build-tools)"
         echo "    Then:     build.cmd doctor"
     else
-        echo "    Fix:      ./build.sh setup"
-        echo "    Or:       $(package_install_hint)"
+        echo "    Fix:      ./build.sh setup -y"
+        echo "    Check:    ./build.sh doctor"
     fi
     echo ""
     return 1
@@ -939,8 +1026,14 @@ verify_toolchain() {
         echo "    Fix the message above, then run: build.cmd"
         echo "    Check again:                     build.cmd doctor"
     else
-        echo "    Install:       $(package_install_hint)"
-        echo "    Or interactive: ./build.sh setup"
+        if $IS_TERMUX; then
+            echo "    Install:        $(package_install_hint)"
+        elif [[ " $missing " == *' java '* ]]; then
+            echo "    Install JDK 17 or newer for apksigner."
+        elif [[ " $missing " =~ (aapt2|zipalign|apksigner) ]]; then
+            echo "    Android SDK Build Tools are required. Retry the download or add the SDK build-tools/<version> folder to PATH."
+        fi
+        echo "    Retry setup:    ./build.sh setup -y"
         echo "    Check again:    ./build.sh doctor"
     fi
     echo ""
@@ -960,7 +1053,9 @@ ensure_toolchain() {
     fi
     echo ""
 
-    info "Toolchain incomplete — missing: ${missing}"
+    if [ -n "$missing" ]; then
+        info "Toolchain incomplete — missing: ${missing}"
+    fi
 
     if [ "$mode" = "auto" ]; then
         if $IS_WINDOWS; then
@@ -969,11 +1064,11 @@ ensure_toolchain() {
             install_windows_tools || return 1
         else
             # Prefer the distro packages; fall back to a local download that
-            # needs no root (aapt2 from Maven + SDK command-line tools). When
+            # needs no root (Google's Linux SDK Build Tools). When
             # every tool is already present and --force only asks for another
             # resource dictionary, no package is installed at all — that would
             # ask for a sudo password to change nothing.
-            local need_install=false t rc=0
+            local need_install=false t
             for t in aapt2 zipalign apksigner; do
                 [ "$t" = "zipalign" ] && zipalign_optional && continue
                 tool_ready "$t" || need_install=true
@@ -987,12 +1082,9 @@ ensure_toolchain() {
             fi
 
             if $need_install; then
-                install_linux_packages || rc=$?
-                case "$rc" in
-                    0) ;;
-                    2|3) verify_toolchain; return 1 ;;
-                    *) download_manual_tools || true ;;
-                esac
+                if ! install_linux_toolchain; then
+                    verify_toolchain || return 1
+                fi
             fi
         fi
         if [ -n "$force_res" ] || ! framework_res_path >/dev/null 2>&1; then
@@ -1070,21 +1162,21 @@ ensure_toolchain() {
         1)
             if $IS_WINDOWS; then
                 warn "apt is not available on Windows. Choose [5]."
-            elif install_linux_packages; then
+            elif install_linux_toolchain; then
                 acquire_framework_res ask || true
             fi
             ;;
         2)
             if $IS_WINDOWS; then
                 warn "pacman is not available on Windows. Choose [5]."
-            elif install_linux_packages; then
+            elif install_linux_toolchain; then
                 acquire_framework_res ask || true
             fi
             ;;
         3)
             if $IS_WINDOWS; then
                 warn "pkg is not available on Windows. Choose [5]."
-            elif install_linux_packages; then
+            elif install_linux_toolchain; then
                 acquire_framework_res ask || true
             fi
             ;;

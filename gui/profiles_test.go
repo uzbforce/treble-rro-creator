@@ -11,6 +11,29 @@ import (
 	"testing"
 )
 
+func TestActiveProfileOutput(t *testing.T) {
+	root := t.TempDir()
+	for name, data := range map[string]string{
+		"stuff/profiles/active":    "p1\n",
+		"stuff/profiles/p1/output": "Phone A\n",
+		"out/Phone A/.profile-id":  "p1\n",
+		"out/Phone A/apks/a.apk":   "apk",
+		"out/Phone B/module.zip":   "other",
+		"out/legacy.zip":           "legacy",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if files := listOut(root); len(files) != 1 || files[0].Name != filepath.Join("apks", "a.apk") {
+		t.Fatalf("unexpected output: %+v", files)
+	}
+}
+
 // profileApp is a throwaway clone with the real helper in it. Profiles are a
 // shell feature — the app only parses what stuff/scripts/profiles.sh prints —
 // so copying the script is the honest fixture: a stub would pin nothing.
@@ -42,6 +65,9 @@ func profileApp(t *testing.T) *App {
 		if err := os.WriteFile(filepath.Join(root, "stuff", "scripts", name), data, 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.CopyFS(filepath.Join(root, "stuff", "templates"), os.DirFS(filepath.Join("..", "stuff", "templates"))); err != nil {
+		t.Fatal(err)
 	}
 	cfg := "# ── Device ──\nDEVICE_MANUFACTURER=Xiaomi\nDEVICE_MODEL=Test\nDEVICE_CODENAME=zephyr\n"
 	if err := os.WriteFile(filepath.Join(root, "config.env"), []byte(cfg), 0o644); err != nil {
@@ -99,14 +125,14 @@ func TestProfilesLifecycle(t *testing.T) {
 	if len(list) != 1 {
 		t.Fatalf("first look: %d profiles, want 1 (%v)", len(list), list)
 	}
-	if list[0].ID != "p1" || !list[0].Active || list[0].Name != "Profile #1" {
-		t.Fatalf("first look: %+v, want p1/Profile #1/active", list[0])
+	if list[0].ID != "p1" || !list[0].Active || list[0].Name != "Xiaomi Test" {
+		t.Fatalf("first look: %+v, want p1/Xiaomi Test/active", list[0])
 	}
 	if list[0].Device != "Xiaomi Test (zephyr)" {
 		t.Fatalf("device line = %q", list[0].Device)
 	}
 
-	// A new profile is a copy of config.env, and becomes the one in use.
+	// A new profile starts with the shipped defaults.
 	out = profileCall(t, app, http.MethodPost, `{"action":"new","name":"Second phone"}`)
 	list = profilesOf(t, out)
 	if len(list) != 2 {
@@ -116,7 +142,7 @@ func TestProfilesLifecycle(t *testing.T) {
 	if active != "p2" {
 		t.Fatalf("after new: active = %v, want p2", active)
 	}
-	if txt, _ := out["configText"].(string); !strings.Contains(txt, "DEVICE_CODENAME=zephyr") {
+	if txt, _ := out["configText"].(string); !strings.Contains(txt, `DEVICE_CODENAME="<codename>"`) || strings.Contains(txt, "zephyr") {
 		t.Fatalf("configText did not ride back with the list: %q", txt)
 	}
 
@@ -170,7 +196,7 @@ func profileActFail(t *testing.T, app *App, body string) (int, string) {
 func TestProfilesRejectsDuplicateNames(t *testing.T) {
 	app := profileApp(t)
 
-	code, body := profileActFail(t, app, `{"action":"new","name":"profile #1"}`)
+	code, body := profileActFail(t, app, `{"action":"new","name":"xiaomi test"}`)
 	if code != http.StatusBadRequest || !strings.Contains(body, "already taken") {
 		t.Fatalf("duplicate new: %d %s", code, body)
 	}
@@ -214,7 +240,16 @@ func TestProfilesRefusesWhileBuildRuns(t *testing.T) {
 		}
 	}
 
-	// Reading the list is still fine; only the writes wait.
+	app.runner = nil
+	app.adbRunner = runner
+	for _, body := range []string{`{"action":"switch","id":"p1"}`, `{"action":"new","name":"Third"}`} {
+		code, msg := profileActFail(t, app, body)
+		if code != http.StatusConflict || !strings.Contains(msg, "ADB command is running") {
+			t.Fatalf("%s: %d %s", body, code, msg)
+		}
+	}
+
+	// Reading the list is still fine. Only writes wait.
 	if list := profilesOf(t, profileCall(t, app, http.MethodGet, "")); len(list) != 2 {
 		t.Fatalf("list while running: %d profiles, want 2", len(list))
 	}

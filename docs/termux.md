@@ -73,18 +73,17 @@ probes. Termux has no window, so this is the full interface on the phone:
      p  Profiles           saved config.env sets, one per device
 ```
 
-**Profiles** are for more than one phone. A profile is a name plus a saved
-`config.env`; exactly one is active, and it is the one `config.env` holds. On a
-fresh clone there is none, and `p → n` names the current `config.env` as
-`Profile #1`. Switch (`s`), rename (`r`) and delete (`d`) work the same way; you
+**Profiles** let you keep separate settings and files for each phone. Switching saves `config.env`, `src/module/`, `src/vendor/` and `power_profile.xml`, including disabled files. The first profile uses the manufacturer and model from `config.env` once both
+are set. Until then it stays `Profile #1`. A manual name takes priority.
+Switch (`s`), rename (`r`) and delete (`d`) work the same way; you
 can also do it from the shell:
 
 ```
 ./build.sh profiles                    # what is saved, which one is active
-./build.sh profiles switch pixel       # by id or by name
-./build.sh profiles new "Pixel 8"      # copy the active set under a new name
-./build.sh profiles rename pixel "Pixel 8a"
-./build.sh profiles delete old
+./build.sh profiles new "Pixel 8"      # save this device and open the shipped defaults
+./build.sh profiles switch p1          # restore the first phone's files
+./build.sh profiles rename p2 "Pixel 8a"
+./build.sh profiles delete p2          # delete an inactive profile
 ```
 
 `1 → 2` is the build. The first run checks the toolchain: if something is
@@ -218,7 +217,7 @@ Two practical notes:
 ./build.sh install --no-reboot   # install and leave the reboot to you
 ```
 
-`install` picks the newest `out/*-ksu.zip` (or `--zip PATH`), copies it over,
+`install` picks the newest `out/<profile>/*-ksu.zip` (or `--zip PATH`), copies it over,
 hands it to whatever manager is really installed — `ksud` for KernelSU / KSU
 Next, `magisk` for Magisk — reboots, waits for the phone to come back, and then
 says whether the module is enabled and the overlay package is actually listed.
@@ -231,12 +230,12 @@ The menu carries the same thing: **1 Build → 8 Install**.
 An overlay APK that already exists — built elsewhere, or signed by hand — can
 be packed without compiling anything: **1 Build → 9 Wrap APK**, or
 `./build.sh wrap --overlay overlay.apk [--systemui overlay-systemui.apk]`. The
-zip lands in `out/wrap/`, separately from the release builds.
+zip lands in `out/<profile>/wrap/`, separately from the release builds.
 
 Or copy it yourself:
 
 ```bash
-cp out/*-ksu.zip /sdcard/
+cp "$(bash stuff/scripts/profiles.sh output)"/*-ksu.zip /sdcard/
 ```
 
 Or let the menu do that: **8 Files → 1 Copy** writes the zip and its APKs to
@@ -268,7 +267,8 @@ Reboot when done.
 - Keep the project inside Termux home. Moving it to `/sdcard` breaks execution
   permissions.
 - `./build.sh clean` frees space; `./build.sh clean --all` starts over for a
-  new device. Backups go to `stuff/backups/`.
+  new device. Find backups in `stuff/profiles/<id>/backups/` or in
+  `stuff/backups/` if you have no profiles.
 - Building needs roughly 300 MB free for the toolchain and intermediates.
 - If Termux is killed during a download, just run `./build.sh` again — already
   downloaded pieces are reused.

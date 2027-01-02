@@ -22,7 +22,11 @@
 STUFF_DIR="$ROOT/stuff"
 TOOLS_DIR="$STUFF_DIR/tools"
 BUILD_DIR="$STUFF_DIR/build"
-OUT_DIR="$ROOT/out"
+# Resolve lazily: check, doctor and dry-run must not create profile output.
+select_output() {
+    . "$ROOT/stuff/scripts/profiles.sh" || return 1
+    profiles_output "$@" || { err 'Cannot select the active profile output folder.'; return 1; }
+}
 KEYS_DIR="$STUFF_DIR/keys"
 BACKUP_DIR="$STUFF_DIR/backups"
 TEMPLATES_DIR="$STUFF_DIR/templates"
@@ -87,10 +91,8 @@ restore_from_release() {
 # ---------------------------------------------------------------------------
 # config.env, which is device data and not tracked
 # ---------------------------------------------------------------------------
-# The answers in config.env belong to one phone, not to a release, so the file
-# is git-ignored: a pull, a re-clone or `git clean -xdf` must not carry off what
-# the user typed, and a checkout must not put an old release's values back. The
-# copy in stuff/backups/ is what brings the file back; the shipped default stays
+# Recover missing device settings from the active profile. Only check the
+# shared backup before any profiles exist. The shipped default stays
 # in stuff/templates/recoveries/config.env.
 #
 #   ensure_config   restores config.env when the root has none, and keeps the
@@ -102,7 +104,25 @@ restore_from_release() {
 #                   there a missing file is a question ("use the example?").
 #
 # Both return 0 when a config.env is in place afterwards.
+# Keep backups inside the owning folder so a reused id starts clean.
+select_backup() {
+    local dir="${PROFILES_DIR:-$STUFF_DIR/profiles}" id='' path
+    BACKUP_DIR="$STUFF_DIR/backups"
+    if [ -e "$dir/active" ]; then
+        [ -f "$dir/active" ] && IFS= read -r id < "$dir/active" || return 1
+        [[ "$id" =~ ^p[0-9]{1,6}$ ]] && [ -d "$dir/$id" ] || return 1
+        BACKUP_DIR="$dir/$id/backups"
+    else
+        for path in "$dir"/p[0-9]*; do
+            [ ! -d "$path" ] || return 1
+        done
+    fi
+    return 0
+}
+
 ensure_config() {
+    local BACKUP_DIR src
+    select_backup || return 1
     if [ -f "$CONFIG_FILE" ]; then
         mkdir -p "$BACKUP_DIR" 2>/dev/null
         # Only rewrite the backup when it differs, so the copy does not look
@@ -115,9 +135,13 @@ ensure_config() {
     fi
 
     mkdir -p "$BACKUP_DIR" 2>/dev/null
-    if [ -f "$BACKUP_DIR/config.env" ]; then
-        if cp "$BACKUP_DIR/config.env" "$CONFIG_FILE" 2>/dev/null; then
-            info "config.env restored from stuff/backups/ (it is your device's data, so it is not tracked)"
+    src="$BACKUP_DIR/config.env"
+    if [ "$BACKUP_DIR" != "$STUFF_DIR/backups" ] && [ ! -f "$src" ]; then
+        src="${BACKUP_DIR%/backups}/config.env"
+    fi
+    if [ -f "$src" ]; then
+        if cp "$src" "$CONFIG_FILE" 2>/dev/null; then
+            info "config.env restored from ${src#"$ROOT/"}"
             return 0
         fi
     fi
@@ -125,6 +149,8 @@ ensure_config() {
 }
 
 seed_config() {
+    local BACKUP_DIR
+    select_backup || return 1
     if [ -f "$CONFIG_FILE" ]; then
         ensure_config
         return 0

@@ -12,7 +12,7 @@
 #   ./build.sh install --no-reboot      # install, leave the reboot to you
 #   ./build.sh install --device SERIAL  # more than one phone attached
 #   ./build.sh install --zip PATH       # a module other than the newest build
-#   ./build.sh install --zip out/wrap/x.zip --id wrap-x --package com.example.overlay
+#   ./build.sh install --zip 'out/Profile #1/wrap/x.zip' --id wrap-x --package com.example.overlay
 #                                       # a wrapped test module (wrap.sh passes these)
 #
 #   Standalone: bash stuff/scripts/install-module.sh [the same options]
@@ -90,20 +90,24 @@ install_find_zip() {
         printf '%s' "$zip_path"
         return 0
     fi
-    if [ -n "$module_id" ] && [ -f "$ROOT/out/${module_id}-ksu.zip" ]; then
-        printf '%s' "$ROOT/out/${module_id}-ksu.zip"
+    select_output lookup || return 1
+    if [[ -n "$module_id" && "$module_id" != *[/\\]* ]] && [ ! -L "$OUT_DIR/${module_id}-ksu.zip" ] && [ -f "$OUT_DIR/${module_id}-ksu.zip" ]; then
+        printf '%s' "$OUT_DIR/${module_id}-ksu.zip"
         return 0
     fi
     # A clean checkout builds a different device name than the config says; the
     # newest -ksu.zip is still the thing the user just built.
-    local newest
-    newest="$(ls -t "$ROOT"/out/*-ksu.zip 2>/dev/null | head -n1)"
+    local newest='' candidate
+    for candidate in "$OUT_DIR"/*-ksu.zip; do
+        [ ! -L "$candidate" ] && [ -f "$candidate" ] || continue
+        if [ -z "$newest" ] || [ "$candidate" -nt "$newest" ]; then newest="$candidate"; fi
+    done
     if [ -n "$newest" ]; then
-        warn "no zip for ${module_id:-this config} — using $(basename "$newest")"
+        warn "no zip for ${module_id:-this config} — using $(basename "$newest")" >&2
         printf '%s' "$newest"
         return 0
     fi
-    die "nothing to install: out/ has no -ksu.zip. Run ./build.sh build first."
+    die "nothing to install: $OUT_REL/ has no -ksu.zip. Run ./build.sh build first."
     return 1
 }
 
@@ -199,7 +203,7 @@ install_verify() {
         fi
     else
         err "no /data/adb/modules/${module_id} — the install did not land"
-        info "Open your root manager and install out/$(basename "$1") by hand, or check that the manager is supported."
+        info "Open your root manager and install $1 by hand, or check that the manager is supported."
         fails=$((fails + 1))
     fi
 

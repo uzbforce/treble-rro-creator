@@ -104,7 +104,7 @@ The resource audit found a `type/name` that is not in the target dictionary.
 Android accepts such a resource at compile time and then ignores it at runtime,
 which is how an overlay can look correct and change nothing.
 
-Read `out/<name>-overrides.txt`: every `IGNORED` line is a resource the target
+Read `out/<profile>/<name>-overrides.txt`: every `IGNORED` line is a resource the target
 does not have. Fix the spelling, remove it from
 `src/framework/res/values/*.xml`, or — only when you intentionally target a
 newer framework — run `./build.sh --allow-unknown-resources`.
@@ -290,7 +290,7 @@ If it returns an error, the resource name is not in this GSI's framework. If it
 returns the GSI value, your overlay is **not applied at all** (match property —
 see step 3 above) or it lost against a higher-priority overlay.
 
-`out/<name>-overrides.txt` lists exactly what the module carries and whether it
+`out/<profile>/<name>-overrides.txt` lists exactly what the module carries and whether it
 was found in the dictionary.
 
 ### Status bar height does not change
@@ -306,7 +306,7 @@ Check what the overlay actually contains and what the device resolved:
 
 ```bash
 # In the built APK (on the PC; Windows: stuff/tools/aapt2.exe or build.cmd-style path)
-aapt2 dump resources out/apks/<name>.apk | grep -A1 status_bar_height_default
+aapt2 dump resources "out/Profile #1/apks/your-overlay.apk" | grep -A1 status_bar_height_default
 
 # On the device: the value the overlay supplies
 adb shell cmd overlay lookup <your-package> android:dimen/status_bar_height_default
@@ -402,7 +402,7 @@ x PAD_START: dimen/status_bar_padding_start could not be added to this build (�
 
 - `resources.arsc is not a single-package table this page can extend` — the
   overlay was built against more than one package (a from-scratch `aapt2 link`
-  with `--shared-lib` or a merged APK). Use the build in `out/apks/`.
+  with `--shared-lib` or a merged APK). Use the build in `out/<profile>/apks/`.
 - `'dimen' holds an array or a map` — the `dimen` type of that APK contains a
   complex entry, which a single value cannot express.
 - `did not keep the new value` — the write was verified and rejected; nothing
@@ -554,9 +554,10 @@ Reference rules: `stuff/templates/sepolicy.rule.example`.
 ## Cleaning up
 
 ```bash
-./build.sh clean            # stuff/build/ and out/
+./build.sh clean            # stuff/build/ and out/<profile>/
 ./build.sh clean --all      # also config.env and device files; restores templates
 ```
 
-`clean --all` backs everything up to `stuff/backups/` first. The downloaded toolchain
+`clean --all` first saves the device backup in `stuff/profiles/<id>/backups/`.
+If you have no profiles, it uses `stuff/backups/`. The downloaded toolchain
 is kept; delete `stuff/tools/` to remove it.

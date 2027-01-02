@@ -147,7 +147,7 @@ menu_build() {
         ui_item 5 'Clean'       'remove build output' 11
         ui_item 6 'Clean --all' 'start over for a different device' 11
         ui_item 7 'Xiaomi FOD' "$fod_state · HBM + touch-panel FOD mode for Xiaomi UDFPS" 11
-        ui_item 8 'Install' "copy out/<name>-ksu.zip to the phone, install it, reboot, check" 11
+        ui_item 8 'Install' "copy the active profile's module to the phone, install it, reboot, check" 11
         ui_item 9 'Wrap APK' 'pack overlay APKs you already have into a test module' 11
         ui_item 0 'Back' '' 11
         menu_read "  >" || return 0
@@ -334,7 +334,7 @@ menu_files() {
             "Build tree|${BUILD_DIR#$ROOT/}"
         echo ""
         table=()
-        if [ -d "$OUT_DIR" ] && [ -n "$(ls -A "$OUT_DIR" 2>/dev/null)" ]; then
+        if [ -d "$OUT_DIR" ] && [ -n "$(ls -A "$OUT_DIR" 2>/dev/null | grep -vxF .profile-id)" ]; then
             while IFS= read -r f; do
                 table+=("$(du -h "$f" 2>/dev/null | cut -f1)|${f#$ROOT/}")
             done < <(built_files)
@@ -921,7 +921,7 @@ menu_profiles() {
         profiles_ensure >/dev/null || true
         active="$(profiles_active)"
         ui_heading 'Profiles'
-        ui_mark note "config.env holds one device. A profile is a named copy of it; * is the one in use."
+        ui_mark note "Profiles save config.env, module and vendor files. * marks the active device."
         rows=()
         n=0
         for id in $(profiles_ids); do
@@ -937,8 +937,8 @@ menu_profiles() {
             info "No profiles yet — n makes the first one from this config.env."
         fi
         echo ""
-        ui_item n 'New'      'a copy of this config.env, for another device' 11
-        ui_item s 'Switch'   'load a profile into config.env' 11
+        ui_item n 'New'      'start with blank settings' 11
+        ui_item s 'Switch'   'load settings and device files' 11
         ui_item r 'Rename'   'name a profile after the phone it is for' 11
         ui_item d 'Delete'   'remove one you no longer need' 11
         ui_item 0 'Back' '' 11
@@ -946,7 +946,7 @@ menu_profiles() {
         case "$MENU_ANSWER" in
             n|N)
                 echo ""
-                info "The new profile starts as a copy of config.env: change the device, keep the rest."
+                info "New saves this profile and opens a clean one. Your custom files stay with this phone."
                 menu_read "  name (Enter for the next Profile #) >" || continue
                 if ! id="$(profiles_new "$MENU_ANSWER")" || [ -z "$id" ]; then
                     err "Could not create the profile."
@@ -987,7 +987,7 @@ menu_profiles() {
                     continue
                 fi
                 echo ""
-                if confirm "  Delete \"$(profiles_name "$MENU_PICK")\" and its config.env? [y/N] " n; then
+                if confirm "  Delete \"$(profiles_name "$MENU_PICK")\" and its saved device files? [y/N] " n; then
                     if profiles_delete "$MENU_PICK"; then
                         ui_mark ok "Deleted."
                     else
@@ -1013,6 +1013,10 @@ menu_main() {
     seed_config || true
 
     while :; do
+        if ! profiles_output lookup; then
+            # Keep the Profiles menu available to recover a missing marker.
+            OUT_DIR="$PROFILES_DIR/.no-active-output"
+        fi
         menu_header
         echo ""
         menu_items

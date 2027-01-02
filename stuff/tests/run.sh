@@ -71,6 +71,10 @@ if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; th
         fi
     }
     check_copy src/module/sepolicy.rule stuff/templates/recoveries/sepolicy.rule
+    for rel in src/module/addons.conf src/module/fod/{main.go,stub_other.go,xiaomi-fod} \
+        src/vendor/README.md src/framework/res/xml/power_profile.xml; do
+        check_copy "$rel" "stuff/templates/recoveries/_profile/$rel"
+    done
     if [ "$copy_status" -eq 0 ]; then echo "fallbacks match"; else status=1; fi
 else
     echo "not a git checkout — skipping"
@@ -120,7 +124,7 @@ if command -v node >/dev/null 2>&1; then
         stuff/tests/adb-device.test.js stuff/tests/udfps-probe.test.js \
         stuff/tests/apply-sh.test.js stuff/tests/addons-sh.test.js \
         stuff/tests/match-prop.test.js stuff/tests/config-edit.test.js \
-        stuff/tests/profiles-sh.test.js || status=1
+        stuff/tests/profiles-sh.test.js stuff/tests/build-e2e.test.js stuff/tests/toolchain-sh.test.js || status=1
 else
     echo "node is not installed — skipping the resource-table tests"
     status=1
