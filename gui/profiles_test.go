@@ -34,6 +34,35 @@ func TestActiveProfileOutput(t *testing.T) {
 	}
 }
 
+// Older builds removed .profile-id on rebuild. The active profile's own output
+// marker names the folder, so the list and the open button must still see it;
+// a folder claimed by another profile stays hidden.
+func TestActiveProfileOutputAllowsMissingOwnerMarker(t *testing.T) {
+	root := t.TempDir()
+	for name, data := range map[string]string{
+		"stuff/profiles/active":    "p1\n",
+		"stuff/profiles/p1/output": "Phone A\n",
+		"out/Phone A/apks/a.apk":   "apk",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if files := listOut(root); len(files) != 1 || files[0].Name != filepath.Join("apks", "a.apk") {
+		t.Fatalf("missing .profile-id hid the build: %+v", files)
+	}
+	if err := os.WriteFile(filepath.Join(root, "out/Phone A/.profile-id"), []byte("p2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if files := listOut(root); len(files) != 0 {
+		t.Fatalf("another profile's .profile-id was accepted: %+v", files)
+	}
+}
+
 // profileApp is a throwaway clone with the real helper in it. Profiles are a
 // shell feature — the app only parses what stuff/scripts/profiles.sh prints —
 // so copying the script is the honest fixture: a stub would pin nothing.

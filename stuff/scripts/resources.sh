@@ -2,10 +2,21 @@
 # =============================================================================
 # Resource XML generators
 # =============================================================================
-# Applies config.env values to the overlay resources:
-#   src/framework/res/values/generated.xml
-#   src/framework/res/values-land/generated.xml
-#   src/systemui/res/values/generated.xml
+# Writes the overlay resources from config.env, split into standard AOSP
+# resource files in each values/ folder:
+#
+#   src/framework/res/values/arrays.xml     string-array / integer-array / array
+#   src/framework/res/values/bools.xml
+#   src/framework/res/values/dimens.xml     <dimen> and float <item type="dimen">
+#   src/framework/res/values/integers.xml
+#   src/framework/res/values/strings.xml
+#   src/framework/res/values-land/dimens.xml (status bar, landscape)
+#   src/systemui/res/values/bools.xml, colors.xml, dimens.xml, drawables.xml
+#   src/systemui/res/values-<density>-v4/drawables.xml
+#
+# Entries inside each file are sorted by resource name. These files are build
+# output and are rewritten on every build. Values the user wants to keep are
+# written in that overlay's values/custom.xml, which the build never rewrites.
 #
 # Sourced by stuff/scripts/build.sh (common.sh loaded, config.env already sourced).
 #
@@ -110,9 +121,116 @@ emit_items() {
     done
 }
 
+# ---------------------------------------------------------------------------
+# Per-type XML staging
+# ---------------------------------------------------------------------------
+# Each resource is collected into a TSV line per type: name<TAB>block, with the
+# newlines of a multi-line block replaced by the ASCII unit separator. At the
+# end gen_write sorts the lines by name (the name is first, tab-separated) and
+# writes one standard XML file per resource type. Files with no entries are
+# removed, so a value that was turned off in config.env does not leave a stale
+# override behind.
+GEN_TMP=""
+
+gen_begin() {
+    GEN_TMP="$(mktemp -d "${TMPDIR:-/tmp}/treble-res.XXXXXX")" || {
+        err "Could not create a temporary directory for the resource XML"
+        exit 1
+    }
+}
+
+gen_cleanup() {
+    [ -n "$GEN_TMP" ] && rm -rf "$GEN_TMP" 2>/dev/null
+    GEN_TMP=""
+}
+
+# gen_add <type> <resource-name>  — reads the XML block from stdin.
+gen_add() {
+    local type="$1" name="$2" block
+    block="$(cat)"
+    [ -n "$block" ] || return 0
+    {
+        printf '%s\t' "$name"
+        printf '%s\n' "$block" | awk 'BEGIN { ORS="" } NR > 1 { printf "%c", 31 } { printf "%s", $0 }'
+        printf '\n'
+    } >> "$GEN_TMP/$type.tsv"
+}
+
+gen_bool() {
+    gen_add bools "$1" <<GENEOF
+    <bool name="$1">$2</bool>
+GENEOF
+}
+
+gen_dimen() {
+    gen_add dimens "$1" <<GENEOF
+    <dimen name="$1">$2</dimen>
+GENEOF
+}
+
+gen_integer() {
+    gen_add integers "$1" <<GENEOF
+    <integer name="$1">$2</integer>
+GENEOF
+}
+
+gen_string() { # <name> <escaped-text> [attributes]
+    local name="$1" text="$2" attrs="${3:-}"
+    if [ -n "$attrs" ]; then
+        gen_add strings "$name" <<GENEOF
+    <string name="${name}" ${attrs}>${text}</string>
+GENEOF
+    else
+        gen_add strings "$name" <<GENEOF
+    <string name="${name}">${text}</string>
+GENEOF
+    fi
+}
+
+# gen_write <type> <dir> <file>  — sorted entries, or remove <dir>/<file>.
+gen_write() {
+    local type="$1" dir="$2" file="$3"
+    local src="$GEN_TMP/$type.tsv" out="$dir/$file"
+    if [ ! -s "$src" ]; then
+        rm -f "$out"
+        return 0
+    fi
+    mkdir -p "$dir" || return 1
+    {
+        printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+        LC_ALL=C sort "$src" | awk '
+            BEGIN { US = sprintf("%c", 31) }
+            {
+                line = $0
+                sub(/^[^\t]*\t/, "", line)
+                n = split(line, parts, US)
+                for (i = 1; i <= n; i++) print parts[i]
+            }'
+        printf '</resources>\n'
+    } > "$out"
+}
+
+# ensure_custom_xml <res-dir> <template>
+# The user's persistent file. It is created once from the bundled template and
+# is never overwritten by the build, so custom lines survive every rebuild.
+ensure_custom_xml() {
+    local dst="$1/values/custom.xml" tpl="$2"
+    mkdir -p "$1/values"
+    [ -f "$dst" ] && return 0
+    if [ -n "$tpl" ] && [ -f "$tpl" ]; then
+        cp "$tpl" "$dst"
+        return 0
+    fi
+    cat > "$dst" << 'CUSTOMEOF'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- This file is for adding custom values to the overlay package. Persists the build outputs. -->
+<resources>
+</resources>
+CUSTOMEOF
+}
+
 # emit_brightness_key <config var> <resource name> [<float resource>]
 # Appends the integer and (when AOSP has one) the matching 0.0-1.0 float dimen.
-# Uses $gen from the calling generator.
 emit_brightness_key() {
     local var="$1" res="$2" floatres="${3:-}" val="${!1}"
     [ -n "$val" ] || return 0
@@ -121,10 +239,11 @@ emit_brightness_key() {
         warn "${var} must be an integer 0-255 — skipped"
         return 0
     fi
-    printf '    <integer name="%s">%s</integer>\n' "$res" "$val" >> "$gen"
+    gen_integer "$res" "$val"
     if [ -n "$floatres" ]; then
-        printf '    <item name="%s" format="float" type="dimen">%s</item>\n' \
-            "$floatres" "$(div255 "$val")" >> "$gen"
+        gen_add dimens "$floatres" <<GENEOF
+    <item name="${floatres}" format="float" type="dimen">$(div255 "$val")</item>
+GENEOF
     fi
     return 0
 }
@@ -133,25 +252,31 @@ emit_brightness_key() {
 # Framework resource auto-generator
 # ---------------------------------------------------------------------------
 generate_resource_xml() {
-    local gen="${RES_DIR}/values/generated.xml"
-    local land_gen="${RES_DIR}/values-land/generated.xml"
     mkdir -p "${RES_DIR}/values" "${RES_DIR}/values-land"
+    gen_begin
 
-    cat > "$gen" << 'GENEOF'
-<?xml version="1.0" encoding="utf-8"?>
-<!--
-    Auto-generated by build.sh from config.env - DO NOT EDIT BY HAND.
-    Edit config.env and re-build.
+    # ── Universal defaults ────────────────────────────────────────────────
+    # These were the hand-written values in values/bools.xml and
+    # values/config.xml before the per-type files became build output. They are
+    # emitted for every build so the overlay behaves exactly as it did before.
+    gen_bool config_showNavigationBar true
+    gen_bool config_unplugTurnsOnScreen true
+    gen_bool config_hotswapCapable true
+    gen_bool config_enableLockScreenRotation true
+    gen_bool config_enableMultiUserUI true
+    gen_bool config_cellBroadcastAppLinks true
+    gen_bool config_enableWifiDisplay true
 
-    The status bar block below writes status_bar_height_default because
-    Android 12L+ (and therefore Android 13, 14, 15 and 16) calculates the
-    status bar height from status_bar_height_default plus the display cutout.
-    status_bar_height is kept as a compatibility value for apps that look the
-    resource up by name. See docs/configuration.md#status-bar-height.
--->
-<resources>
+    gen_string config_dozeComponent \
+        "com.android.systemui/com.android.systemui.doze.DozeService" 'translatable="false"'
 
-GENEOF
+    gen_integer config_criticalBatteryWarningLevel 5
+    gen_integer config_lowBatteryWarningLevel 15
+    gen_integer config_lowBatteryCloseWarningBump 3
+    gen_integer config_multiuserMaximumUsers 4
+    gen_integer config_autoBrightnessBrighteningLightDebounce 2000
+    gen_integer config_autoBrightnessDarkeningLightDebounce 6000
+    gen_integer config_lightSensorWarmupTime 200
 
     # ── Feature flags (bools) ────────────────────────────────────────────
     if [ "$HAS_UDFPS" = "true" ]; then
@@ -167,22 +292,20 @@ GENEOF
                 [[ "$s" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]] || sensors_valid=false
             done
             if $sensors_valid; then
-                cat >> "$gen" << GENEOF
+                gen_add arrays config_biometric_sensors << GENEOF
     <string-array name="config_biometric_sensors">
 $(IFS=';'; for s in "${sensors[@]}"; do s=$(printf '%s' "$s" | xargs); [ -n "$s" ] && printf '        <item>%s</item>\n' "$s"; done)
     </string-array>
-
 GENEOF
             else
                 warn "CONFIG_BIOMETRIC_SENSORS must be id:modality:strength entries (e.g. 0:2:15) — skipped"
             fi
         else
             # Default for a UDFPS: sensor 0, fingerprint modality, strong.
-            cat >> "$gen" << 'GENEOF'
+            gen_add arrays config_biometric_sensors << 'GENEOF'
     <string-array name="config_biometric_sensors">
         <item>0:2:15</item>
     </string-array>
-
 GENEOF
         fi
 
@@ -191,13 +314,12 @@ GENEOF
         # throws on them and SystemUI's biometrics code breaks.
         if is_uint "${UDFPS_X:-}" && is_uint "${UDFPS_Y:-}" && is_uint "${UDFPS_RADIUS:-}" \
            && [ "${UDFPS_RADIUS:-0}" -gt 0 ]; then
-            cat >> "$gen" << GENEOF
+            gen_add arrays config_udfps_sensor_props << GENEOF
     <integer-array name="config_udfps_sensor_props">
         <item>${UDFPS_X}</item>
         <item>${UDFPS_Y}</item>
         <item>${UDFPS_RADIUS}</item>
     </integer-array>
-
 GENEOF
         else
             warn "HAS_UDFPS=true but UDFPS_X/UDFPS_Y/UDFPS_RADIUS are incomplete —"
@@ -206,42 +328,27 @@ GENEOF
     fi
 
     if [ "$HAS_AOD" = "true" ]; then
-        cat >> "$gen" << GENEOF
-    <bool name="config_dozeAlwaysOnDisplayAvailable">true</bool>
-
-GENEOF
+        gen_bool config_dozeAlwaysOnDisplayAvailable true
     fi
 
     if [ "$HAS_DOZE" = "true" ]; then
-        cat >> "$gen" << GENEOF
-    <bool name="config_dozeAfterScreenOffByDefault">true</bool>
-    <bool name="config_dozePulsePickup">true</bool>
-
-GENEOF
+        gen_bool config_dozeAfterScreenOffByDefault true
+        gen_bool config_dozePulsePickup true
     fi
 
     if [ "$HAS_AUTO_BRIGHTNESS" = "true" ]; then
-        cat >> "$gen" << GENEOF
-    <bool name="config_automatic_brightness_available">true</bool>
-
-GENEOF
+        gen_bool config_automatic_brightness_available true
     fi
 
     if [ "$HAS_BURN_IN_PROTECTION" = "true" ]; then
         # config_enableBurnInProtection is the AOSP switch used by SystemUI.
         # config_statusBarBurnInProtection is a Lineage/custom-ROM resource
         # that does not exist on a GSI, so it is not emitted.
-        cat >> "$gen" << GENEOF
-    <bool name="config_enableBurnInProtection">true</bool>
-
-GENEOF
+        gen_bool config_enableBurnInProtection true
     fi
 
     if [ "$HAS_DOUBLE_TAP_WAKE" = "true" ]; then
-        cat >> "$gen" << GENEOF
-    <bool name="config_supportDoubleTapWake">true</bool>
-
-GENEOF
+        gen_bool config_supportDoubleTapWake true
     fi
 
     # HAS_HBM used to generate config_screenBrightnessExtendedMaximum and
@@ -252,19 +359,13 @@ GENEOF
     fi
 
     if [ "$HAS_5G" = "true" ]; then
-        cat >> "$gen" << GENEOF
-    <bool name="config_telephony5gNonStandalone">true</bool>
-
-GENEOF
+        gen_bool config_telephony5gNonStandalone true
     fi
 
     if [ "$HAS_VOLTE" = "true" ]; then
-        cat >> "$gen" << GENEOF
-    <bool name="config_device_volte_available">true</bool>
-    <bool name="config_device_vt_available">true</bool>
-    <bool name="config_device_wfc_ims_available">true</bool>
-
-GENEOF
+        gen_bool config_device_volte_available true
+        gen_bool config_device_vt_available true
+        gen_bool config_device_wfc_ims_available true
     fi
 
     # ── Corner radius (dimen) — optional, skip if not set ────────────────
@@ -272,15 +373,12 @@ GENEOF
         if normalize_size "$ROUNDED_CORNER_RADIUS"; then
             local corner
             corner=$(size_xml)
-            cat >> "$gen" << GENEOF
-    <dimen name="rounded_corner_radius">${corner}</dimen>
-    <dimen name="rounded_corner_radius_top">${corner}</dimen>
-    <dimen name="rounded_corner_radius_bottom">${corner}</dimen>
-    <dimen name="secondary_rounded_corner_radius">${corner}</dimen>
-    <dimen name="secondary_rounded_corner_radius_top">${corner}</dimen>
-    <dimen name="secondary_rounded_corner_radius_bottom">${corner}</dimen>
-
-GENEOF
+            gen_dimen rounded_corner_radius "$corner"
+            gen_dimen rounded_corner_radius_top "$corner"
+            gen_dimen rounded_corner_radius_bottom "$corner"
+            gen_dimen secondary_rounded_corner_radius "$corner"
+            gen_dimen secondary_rounded_corner_radius_top "$corner"
+            gen_dimen secondary_rounded_corner_radius_bottom "$corner"
             # rounded_corner_content_padding is written only by the block below,
             # and only when STATUS_BAR_CONTENT_PADDING is set. Writing an implicit
             # 0px here would drag the bar content into the corners on ROMs whose
@@ -308,10 +406,7 @@ GENEOF
     # add up, because path 1 overrides the padding instead of adding to it.
     if [ -n "${STATUS_BAR_CONTENT_PADDING:-}" ] && [[ "${STATUS_BAR_CONTENT_PADDING}" != *"<"* ]]; then
         if normalize_size "$STATUS_BAR_CONTENT_PADDING"; then
-            cat >> "$gen" << GENEOF
-    <dimen name="rounded_corner_content_padding">$(size_xml)</dimen>
-
-GENEOF
+            gen_dimen rounded_corner_content_padding "$(size_xml)"
         else
             err "STATUS_BAR_CONTENT_PADDING must be a number in px or dp (e.g. 56 or 20dp), got: ${STATUS_BAR_CONTENT_PADDING}"
             exit 1
@@ -341,23 +436,20 @@ GENEOF
         local sb_landscape
         sb_landscape=$(size_xml)
 
-        cat >> "$gen" << GENEOF
-    <dimen name="status_bar_height_default">${sb_portrait}</dimen>
-    <dimen name="status_bar_height">${sb_portrait}</dimen>
-    <dimen name="status_bar_height_portrait">${sb_portrait}</dimen>
-    <dimen name="status_bar_height_landscape">${sb_landscape}</dimen>
-    <dimen name="quick_qs_offset_height">${sb_portrait}</dimen>
+        gen_dimen status_bar_height_default "$sb_portrait"
+        gen_dimen status_bar_height "$sb_portrait"
+        gen_dimen status_bar_height_portrait "$sb_portrait"
+        gen_dimen status_bar_height_landscape "$sb_landscape"
+        gen_dimen quick_qs_offset_height "$sb_portrait"
 
-GENEOF
-
-        cat > "$land_gen" << GENEOF
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Auto-generated by build.sh from config.env - DO NOT EDIT BY HAND. -->
-<resources>
+        gen_add land_dimens status_bar_height_default << GENEOF
     <dimen name="status_bar_height_default">${sb_landscape}</dimen>
+GENEOF
+        gen_add land_dimens status_bar_height << GENEOF
     <dimen name="status_bar_height">${sb_landscape}</dimen>
+GENEOF
+        gen_add land_dimens quick_qs_offset_height << GENEOF
     <dimen name="quick_qs_offset_height">${sb_landscape}</dimen>
-</resources>
 GENEOF
 
         # The framework takes max(status_bar_height_default, cutout safe
@@ -365,19 +457,13 @@ GENEOF
         if [ -n "${DISPLAY_CUTOUT:-}" ]; then
             info "Status bar height is max(${sb_portrait}, display-cutout safe inset)"
         fi
-    else
-        # Never leave a stale landscape file from a previous build.
-        rm -f "$land_gen"
     fi
 
     # ── Light sensor type (string) — optional, skip if not set ──────────
     if [ -n "${LIGHT_SENSOR_TYPE:-}" ] && [[ "${LIGHT_SENSOR_TYPE}" != *"<"* ]]; then
         local safe_sensor_type
         safe_sensor_type=$(xml_escape "$LIGHT_SENSOR_TYPE")
-        cat >> "$gen" << GENEOF
-    <string name="config_displayLightSensorType" translatable="false">${safe_sensor_type}</string>
-
-GENEOF
+        gen_string config_displayLightSensorType "$safe_sensor_type" 'translatable="false"'
     fi
 
     # ── Brightness (integers + float items) ───────────────────────────────
@@ -392,16 +478,12 @@ GENEOF
     emit_brightness_key "BRIGHTNESS_MIN"     "config_screenBrightnessSettingMinimum"      "config_screenBrightnessSettingMinimumFloat"
     emit_brightness_key "BRIGHTNESS_DEFAULT" "config_screenBrightnessSettingDefault"      "config_screenBrightnessSettingDefaultFloat"
     emit_brightness_key "BRIGHTNESS_MAX"     "config_screenBrightnessSettingMaximum"      "config_screenBrightnessSettingMaximumFloat"
-    echo "" >> "$gen"
 
     # ── Display Cutout (string) ──────────────────────────────────────────
     if [ -n "${DISPLAY_CUTOUT:-}" ] && [[ "${DISPLAY_CUTOUT}" != *"<"* ]]; then
         local safe_cutout
         safe_cutout=$(xml_escape "$DISPLAY_CUTOUT")
-        cat >> "$gen" << GENEOF
-    <string name="config_mainBuiltInDisplayCutout" translatable="false">${safe_cutout}</string>
-
-GENEOF
+        gen_string config_mainBuiltInDisplayCutout "$safe_cutout" 'translatable="false"'
     fi
 
     # ── Waterfall cutout band (dimens) ───────────────────────────────────
@@ -426,7 +508,7 @@ GENEOF
             err "${wf_key} must be a number in px or dp (e.g. 40 or 24dp), got: ${wf_val}"
             exit 1
         fi
-        printf '    <dimen name="%s">%s</dimen>\n' "$wf_res" "$(size_xml)" >> "$gen"
+        gen_dimen "$wf_res" "$(size_xml)"
     done
 
     # ── Optional Stock Bools (config.env OPTIONAL STOCK VALUES) ────────────
@@ -478,10 +560,7 @@ GENEOF
             *)                                                res_name="" ;;
         esac
         if [ -n "$res_name" ]; then
-            cat >> "$gen" << GENEOF
-    <bool name="${res_name}">${val}</bool>
-
-GENEOF
+            gen_bool "$res_name" "$val"
         fi
     done
 
@@ -489,19 +568,13 @@ GENEOF
     if [ -n "${CONFIG_RADIO_ACCESS_FAMILY:-}" ] && [[ "${CONFIG_RADIO_ACCESS_FAMILY}" != *"<"* ]]; then
         local safe_radio
         safe_radio=$(xml_escape "${CONFIG_RADIO_ACCESS_FAMILY}")
-        cat >> "$gen" << GENEOF
-    <string name="config_radio_access_family" translatable="false">${safe_radio}</string>
-
-GENEOF
+        gen_string config_radio_access_family "$safe_radio" 'translatable="false"'
     fi
 
     if [ -n "${CONFIG_DOZE_UDFPS_LONG_PRESS_SENSOR_TYPE:-}" ] && [[ "${CONFIG_DOZE_UDFPS_LONG_PRESS_SENSOR_TYPE}" != *"<"* ]]; then
         local safe_udfps_type
         safe_udfps_type=$(xml_escape "${CONFIG_DOZE_UDFPS_LONG_PRESS_SENSOR_TYPE}")
-        cat >> "$gen" << GENEOF
-    <string name="config_dozeUdfpsLongPressSensorType" translatable="false">${safe_udfps_type}</string>
-
-GENEOF
+        gen_string config_dozeUdfpsLongPressSensorType "$safe_udfps_type" 'translatable="false"'
     fi
 
     # ── Auto-brightness Arrays ─────────────────────────────────────────────
@@ -511,8 +584,6 @@ GENEOF
     local screen_nits="${SCREEN_BRIGHTNESS_NITS:-}"
 
     if [ -n "$auto_levels" ] && [[ "$auto_levels" != *"<"* ]]; then
-        local levels_count backlight_count
-        levels_count=$(list_count "$auto_levels")
         if ! list_ints "$auto_levels" || ! list_nondecreasing "$auto_levels"; then
             warn "AUTO_BRIGHTNESS_LEVELS must be non-decreasing integers — auto-brightness arrays skipped"
             auto_levels=""
@@ -534,19 +605,17 @@ GENEOF
             fi
         fi
 
-        cat >> "$gen" << GENEOF
+        gen_add arrays config_autoBrightnessLevels << GENEOF
     <integer-array name="config_autoBrightnessLevels">
 $(emit_items '        ' "$auto_levels")
     </integer-array>
-
 GENEOF
 
         if [ -n "$auto_backlight" ]; then
-            cat >> "$gen" << GENEOF
+            gen_add arrays config_autoBrightnessLcdBacklightValues << GENEOF
     <integer-array name="config_autoBrightnessLcdBacklightValues">
 $(emit_items '        ' "$auto_backlight")
     </integer-array>
-
 GENEOF
         fi
 
@@ -557,11 +626,10 @@ GENEOF
             elif [ "$(list_count "$auto_nits")" -ne $((levels_count + 1)) ]; then
                 warn "AUTO_BRIGHTNESS_DISPLAY_VALUES_NITS must have $(($levels_count + 1)) values, got $(list_count "$auto_nits") — skipped"
             else
-                cat >> "$gen" << GENEOF
+                gen_add arrays config_autoBrightnessDisplayValuesNits << GENEOF
     <array name="config_autoBrightnessDisplayValuesNits">
 $(emit_items '        ' "$auto_nits")
     </array>
-
 GENEOF
             fi
         fi
@@ -580,15 +648,15 @@ GENEOF
         elif [ "$(list_count "$screen_nits")" -ne "$(list_count "$screen_backlight")" ]; then
             warn "SCREEN_BRIGHTNESS_NITS and SCREEN_BRIGHTNESS_BACKLIGHT must have the same number of values — skipped"
         else
-            cat >> "$gen" << GENEOF
+            gen_add arrays config_screenBrightnessBacklight << GENEOF
     <integer-array name="config_screenBrightnessBacklight">
 $(emit_items '        ' "$screen_backlight")
     </integer-array>
-
+GENEOF
+            gen_add arrays config_screenBrightnessNits << GENEOF
     <array name="config_screenBrightnessNits">
 $(emit_items '        ' "$screen_nits")
     </array>
-
 GENEOF
         fi
     fi
@@ -598,11 +666,8 @@ GENEOF
         local rr_default="$DEFAULT_REFRESH_RATE"
         local rr_peak="${PEAK_REFRESH_RATE:-$DEFAULT_REFRESH_RATE}"
         if is_uint "$rr_default" && is_uint "$rr_peak" && [ "$rr_default" -gt 0 ] && [ "$rr_peak" -gt 0 ]; then
-            cat >> "$gen" << GENEOF
-    <integer name="config_defaultRefreshRate">${rr_default}</integer>
-    <integer name="config_defaultPeakRefreshRate">${rr_peak}</integer>
-
-GENEOF
+            gen_integer config_defaultRefreshRate "$rr_default"
+            gen_integer config_defaultPeakRefreshRate "$rr_peak"
         else
             warn "DEFAULT_REFRESH_RATE / PEAK_REFRESH_RATE must be positive integers — skipped"
         fi
@@ -617,10 +682,7 @@ GENEOF
     # default emits nothing, which is what keeps an untouched install exactly
     # like the ROM.
     if [ "$(addon_choice any_rotation)" = "on" ]; then
-        cat >> "$gen" << GENEOF
-    <bool name="config_allowAllRotations">true</bool>
-
-GENEOF
+        gen_bool config_allowAllRotations true
         info "Addon any_rotation: 180° rotation allowed (config_allowAllRotations)"
     fi
 
@@ -629,13 +691,10 @@ GENEOF
         # frame height is the bar's own window, which is what draws (and
         # catches the swipe for) the pill. Shrinking only the inset removes the
         # padding while leaving the pill over the content.
-        cat >> "$gen" << GENEOF
-    <dimen name="navigation_bar_height">0dp</dimen>
-    <dimen name="navigation_bar_height_landscape">0dp</dimen>
-    <dimen name="navigation_bar_frame_height">48dp</dimen>
-    <dimen name="navigation_bar_frame_height_landscape">48dp</dimen>
-
-GENEOF
+        gen_dimen navigation_bar_height 0dp
+        gen_dimen navigation_bar_height_landscape 0dp
+        gen_dimen navigation_bar_frame_height 48dp
+        gen_dimen navigation_bar_frame_height_landscape 48dp
         info "Addon nav_bar_padding=off: gesture inset 0dp, pill frame kept at 48dp"
     fi
 
@@ -650,10 +709,7 @@ GENEOF
         # It needs a cutout the framework knows about: this build defines one
         # from DISPLAY_CUTOUT. Without it the ROM's own path, if any, is what
         # gets masked - an empty one masks nothing.
-        cat >> "$gen" << GENEOF
-    <bool name="config_maskMainBuiltInDisplayCutout">true</bool>
-
-GENEOF
+        gen_bool config_maskMainBuiltInDisplayCutout true
         if [ -n "${DISPLAY_CUTOUT:-}" ] && [[ "${DISPLAY_CUTOUT}" != *"<"* ]]; then
             info "Addon hide_notch: display masked to ${DISPLAY_CUTOUT} - everything starts below it"
         else
@@ -661,20 +717,27 @@ GENEOF
         fi
     fi
 
-    # Close resources
-    echo "</resources>" >> "$gen"
+    # Write the per-type files, sorted by name. A type with no entries removes
+    # its stale file from a previous build.
+    ensure_custom_xml "$RES_DIR" "${ROOT:-}/stuff/templates/recoveries/_profile/src/framework/res/values/custom.xml"
+    for type in arrays bools dimens integers strings; do
+        gen_write "$type" "$RES_DIR/values" "$type.xml"
+    done
+    gen_write land_dimens "$RES_DIR/values-land" "dimens.xml"
+    rm -f "$RES_DIR/values/generated.xml" "$RES_DIR/values-land/generated.xml"
 
     local val_count
-    val_count=$(grep -cE '<(bool|dimen|integer|string|integer-array|array)[[:space:]]+name=' "$gen" 2>/dev/null || true)
-    ok "Generated: ${RES_DIR}/values/generated.xml (${val_count:-0} resource entries from config.env)"
+    val_count=$(cat "$GEN_TMP"/*.tsv 2>/dev/null | wc -l | tr -d ' ')
+    gen_cleanup
+    ok "Generated: ${RES_DIR}/values/*.xml (${val_count:-0} resource entries from config.env)"
 }
 
 # ---------------------------------------------------------------------------
 # SystemUI overlay resource generator
 # ---------------------------------------------------------------------------
 generate_systemui_resource_xml() {
-    local gen="${SYSUI_RES_DIR}/values/generated.xml"
-    mkdir -p "$(dirname "$gen")"
+    mkdir -p "${SYSUI_RES_DIR}/values"
+    gen_begin
 
     local doze_state="false"
     local doze_suspend_state="true"
@@ -684,21 +747,16 @@ generate_systemui_resource_xml() {
     # Only resources that exist in AOSP SystemUI 13-16.
     # doze_pickup_performs_proximity_check was removed from AOSP and is not
     # emitted (a missing target resource is silently ignored).
-    cat > "$gen" << GENEOF
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Auto-generated by build.sh from config.env - DO NOT EDIT BY HAND. -->
-<resources>
-    <bool name="doze_display_state_supported">${doze_state}</bool>
-    <bool name="doze_suspend_display_state_supported">${doze_suspend_state}</bool>
-    <bool name="doze_proximity_check_before_pulse">false</bool>
-GENEOF
+    gen_bool doze_display_state_supported "$doze_state"
+    gen_bool doze_suspend_display_state_supported "$doze_suspend_state"
+    gen_bool doze_proximity_check_before_pulse false
 
     # ── Privacy dot ───────────────────────────────────────────────────────
     # While the dot is enabled, SystemUI reserves ongoing_appops_dot_min_padding
     # on the end side of the status bar content (see
     # StatusBarContentInsetsProvider.getCalculatedAreaForRotation).
     if [ -n "${HAS_PRIVACY_DOT:-}" ] && [[ "${HAS_PRIVACY_DOT}" != *"<"* ]]; then
-        printf '    <bool name="config_enablePrivacyDot">%s</bool>\n' "$HAS_PRIVACY_DOT" >> "$gen"
+        gen_bool config_enablePrivacyDot "$HAS_PRIVACY_DOT"
     fi
 
     # ── Status bar paddings ───────────────────────────────────────────────
@@ -717,7 +775,7 @@ GENEOF
             err "${key} must be a number in px or dp (e.g. 64 or 24dp), got: ${value}"
             exit 1
         fi
-        printf '    <dimen name="%s">%s</dimen>\n' "$name" "$(size_xml)" >> "$gen"
+        gen_dimen "$name" "$(size_xml)"
     }
 
     sysui_size_entry status_bar_padding_start       "${STATUS_BAR_PADDING_START:-}"       STATUS_BAR_PADDING_START
@@ -739,7 +797,9 @@ GENEOF
             *)   udfps_color="#${udfps_color}" ;;
         esac
         if [[ "$udfps_color" =~ ^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$ ]]; then
-            printf '    <color name="config_udfpsColor">%s</color>\n' "$udfps_color" >> "$gen"
+            gen_add colors config_udfpsColor << GENEOF
+    <color name="config_udfpsColor">${udfps_color}</color>
+GENEOF
         else
             warn "UDFPS_COLOR must be a hex colour (#rrggbb or #aarrggbb) — skipped"
         fi
@@ -754,14 +814,17 @@ GENEOF
     local sb_bg
     sb_bg=$(addon_choice status_bar_background)
     if [ "$sb_bg" = "off" ]; then
-        cat >> "$gen" << 'GENEOF'
+        gen_add drawables status_background << 'GENEOF'
     <item name="status_background" type="drawable">@android:color/transparent</item>
-
 GENEOF
         info "Addon status_bar_background=off: no shade behind the status bar"
     fi
 
-    echo "</resources>" >> "$gen"
+    ensure_custom_xml "$SYSUI_RES_DIR" "${ROOT:-}/stuff/templates/recoveries/_profile/src/systemui/res/values/custom.xml"
+    for type in bools colors dimens drawables; do
+        gen_write "$type" "$SYSUI_RES_DIR/values" "$type.xml"
+    done
+    rm -f "$SYSUI_RES_DIR/values/generated.xml" "$SYSUI_RES_DIR/values-land/generated.xml"
 
     # status_background in the ROM is a 9-patch, and a 9-patch is density
     # qualified: drawable-{mdpi,hdpi,xhdpi,xxhdpi}-v4. AssetManager only takes
@@ -777,20 +840,21 @@ GENEOF
         sb_dir="${SYSUI_RES_DIR}/values-${sb_density}-v4"
         if [ "$sb_bg" = "off" ]; then
             mkdir -p "$sb_dir"
-            cat > "$sb_dir/generated.xml" << 'GENEOF'
+            cat > "$sb_dir/drawables.xml" << 'GENEOF'
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Auto-generated by build.sh from config.env - DO NOT EDIT BY HAND. -->
 <resources>
     <item name="status_background" type="drawable">@android:color/transparent</item>
 </resources>
 GENEOF
-        else
             rm -f "$sb_dir/generated.xml"
+        else
+            rm -f "$sb_dir/drawables.xml" "$sb_dir/generated.xml"
             rmdir "$sb_dir" 2>/dev/null || true
         fi
     done
 
     local sysui_count
-    sysui_count=$(grep -cE '<(bool|dimen|color|item)[[:space:]]+name=' "$gen" 2>/dev/null || true)
-    ok "Generated: ${SYSUI_RES_DIR}/values/generated.xml (${sysui_count:-0} resource entries)"
+    sysui_count=$(cat "$GEN_TMP"/*.tsv 2>/dev/null | wc -l | tr -d ' ')
+    gen_cleanup
+    ok "Generated: ${SYSUI_RES_DIR}/values/*.xml (${sysui_count:-0} resource entries)"
 }

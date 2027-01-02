@@ -207,6 +207,13 @@ test('a full build runs against a fake toolchain and produces the three zips',
     }
     const isolation = run(`
       set -e
+      test -f 'out/Xiaomi Redmi Note 17/.profile-id'
+      test "$(bash build.sh profiles output)" = 'out/Xiaomi Redmi Note 17'
+      bash build.sh profiles rename p1 'Renamed phone'
+      test -f 'out/Renamed phone/.profile-id'
+      test ! -e 'out/Xiaomi Redmi Note 17'
+      bash build.sh profiles rename p1 'Xiaomi Redmi Note 17'
+      test -f 'out/Xiaomi Redmi Note 17/.profile-id'
       bash build.sh profiles new 'Second phone'
       cmp config.env stuff/templates/recoveries/config.env
       if bash build.sh install -y >install.log 2>&1; then exit 9; fi

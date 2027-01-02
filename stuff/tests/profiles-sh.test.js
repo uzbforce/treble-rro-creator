@@ -26,7 +26,7 @@ function workspace() {
   const d = mkdtempSync(join(tmpdir(), 'profiles-'));
   mkdirSync(join(d, 'stuff', 'scripts'), { recursive: true });
   cpSync(join(root, 'stuff/templates/recoveries'), join(d, 'stuff/templates/recoveries'), { recursive: true });
-  for (const name of ['profiles.sh', 'common.sh', 'config-edit.sh', 'zip.sh']) {
+  for (const name of ['profiles.sh', 'common.sh', 'config-edit.sh', 'zip.sh', 'ui.sh']) {
     copyFileSync(join(scripts, name), join(d, 'stuff', 'scripts', name));
   }
   writeFileSync(
@@ -144,6 +144,28 @@ test('new profiles start clean and switches restore both power files and device 
     test ! -e src/.disabled/module/customize.sh
     test "$(<src/module/addons.conf)" = second
     test "$(<config.env)" = second
+  `);
+  assert.equal(r.status, 0, r.stderr);
+});
+
+test('custom XML values stay with their profile and new profiles start clean', () => {
+  const r = run(workspace(), `
+    set -eu
+    profiles_new_with First initial
+    mkdir -p src/framework/res/values src/systemui/res/values
+    echo 'first framework' > src/framework/res/values/custom.xml
+    echo 'first systemui' > src/systemui/res/values/custom.xml
+    profiles_save
+    profiles_new Second
+    grep -q 'This file is for adding custom values to the overlay package. Persists the build outputs.' src/framework/res/values/custom.xml
+    grep -q 'This file is for adding custom values to the overlay package. Persists the build outputs.' src/systemui/res/values/custom.xml
+    echo 'second framework' > src/framework/res/values/custom.xml
+    profiles_switch p1
+    test "$(<src/framework/res/values/custom.xml)" = 'first framework'
+    test "$(<src/systemui/res/values/custom.xml)" = 'first systemui'
+    profiles_switch p2
+    test "$(<src/framework/res/values/custom.xml)" = 'second framework'
+    grep -q 'This file is for adding custom values' src/systemui/res/values/custom.xml
   `);
   assert.equal(r.status, 0, r.stderr);
 });
@@ -357,6 +379,50 @@ test('output follows rename and never takes legacy or deleted profile builds', (
     test "$OUT_REL" = out/_CON
     echo '..' > stuff/profiles/p1/output
     if profiles_output; then exit 9; fi
+  `);
+  assert.equal(r.status, 0, r.stderr);
+});
+
+test('an old build without .profile-id is accepted, healed and moved on rename', () => {
+  const r = run(workspace(), `
+    set -eu
+    profiles_new_with Pixel
+    profiles_output
+    touch "$OUT_DIR/a.zip"
+    rm -f "$OUT_DIR/.profile-id"
+    profiles_output lookup
+    test ! -e "$OUT_DIR/.profile-id"
+    profiles_output
+    test "$(<"$OUT_DIR/.profile-id")" = p1
+    rm -f "$OUT_DIR/.profile-id"
+    profiles_rename p1 'Pixel 8'
+    test -f 'out/Pixel 8/a.zip'
+    test "$(<'out/Pixel 8/.profile-id')" = p1
+    test ! -e out/Pixel
+    profiles_output
+    test "$OUT_REL" = 'out/Pixel 8'
+    profiles_rename p1 'Pixel 8'
+    profiles_output
+    test "$OUT_REL" = 'out/Pixel 8'
+  `);
+  assert.equal(r.status, 0, r.stderr);
+});
+
+test('rename moves the output folder and takes a free name on a collision', () => {
+  const r = run(workspace(), `
+    set -eu
+    mkdir -p out/Taken
+    touch out/Taken/legacy.zip
+    profiles_new_with Pixel
+    profiles_output
+    touch "$OUT_DIR/a.zip"
+    profiles_rename p1 Taken
+    test -f 'out/Taken (2)/a.zip'
+    test "$(<'out/Taken (2)/.profile-id')" = p1
+    test -f out/Taken/legacy.zip
+    profiles_output
+    test "$OUT_REL" = 'out/Taken (2)'
+    test "$(<stuff/profiles/p1/output)" = 'Taken (2)'
   `);
   assert.equal(r.status, 0, r.stderr);
 });

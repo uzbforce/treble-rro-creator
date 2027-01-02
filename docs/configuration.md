@@ -255,8 +255,8 @@ silently ignored on modern GSIs. The build now writes all of them:
 
 | File | Resources |
 |---|---|
-| `values/generated.xml` | `status_bar_height_default`, `status_bar_height`, `status_bar_height_portrait`, `quick_qs_offset_height` |
-| `values-land/generated.xml` | `status_bar_height_default`, `status_bar_height`, `quick_qs_offset_height` |
+| `values/dimens.xml` | `status_bar_height_default`, `status_bar_height`, `status_bar_height_portrait`, `quick_qs_offset_height` |
+| `values-land/dimens.xml` | `status_bar_height_default`, `status_bar_height`, `quick_qs_offset_height` |
 
 The landscape file matters because `status_bar_height_default` has no `-land`
 variant in AOSP; without it the portrait value is used in landscape too.
@@ -545,8 +545,15 @@ when the GSI is flashed.
 | `CONFIG_CARRIER_VOLTE_TTY_SUPPORTED` | bool | `config_carrier_volte_tty_supported` |
 | `CONFIG_CAMERA_DOUBLE_TAP_POWER_GESTURE_ENABLED` | bool | `config_cameraDoubleTapPowerGestureEnabled` |
 
-Anything not in this list can be added to the marked section at the bottom of
-`src/framework/res/values/config.xml`.
+Anything not in this list can be added to `src/framework/res/values/custom.xml`
+(or `src/systemui/res/values/custom.xml` for SystemUI resources). Both files
+keep what you write: the build creates them from a template when they are
+missing and never overwrites them. A profile saves and restores its own copies,
+so custom values do not leak into another profile. The generated files
+(`values/arrays.xml`, `values/bools.xml`, `values/dimens.xml`,
+`values/integers.xml`, `values/strings.xml`, `values-land/dimens.xml`, and the
+SystemUI per-type files plus `values-<density>-v4/drawables.xml`) are rewritten
+on every build from `config.env` and the Addons tab; do not edit them by hand.
 
 ---
 

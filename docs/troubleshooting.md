@@ -123,9 +123,10 @@ AOSP-source tree was made by merging every `values/*.xml` into a single
 opening tags of arrays whose names appear in the commented reference lists in
 `src/framework/res/values/integers.xml`.
 
-The current build copies the values tree 1:1 instead
-(`generated.xml` stays its own file), so the merge no longer happens. If you see
-this, you are on an old clone:
+The current build writes one standard file per resource type
+(`values/bools.xml`, `values/dimens.xml`, `values/strings.xml`, ...), copies
+the values tree 1:1, and no longer creates `generated.xml`. If an error names
+`config.xml` or `generated.xml`, you are on an old clone:
 
 ```bash
 cd ~/treble-rro-creator
@@ -322,7 +323,7 @@ Common causes:
 - The overlay is listed but not enabled (property match / mount mode).
 - Another higher-priority overlay sets `status_bar_height_default`.
 
-`values-land/generated.xml` supplies the landscape value. Without it, the
+`values-land/dimens.xml` supplies the landscape value. Without it, the
 portrait value would be used in landscape as well.
 
 ### Status bar content is glued to the screen edge / sits under the corner

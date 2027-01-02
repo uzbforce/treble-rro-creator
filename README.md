@@ -98,7 +98,7 @@ Two things worth knowing before the first build:
 
 ## Profiles
 
-A profile saves `config.env`, `src/module/`, `src/vendor/`, `src/framework/res/xml/power_profile.xml` and disabled copies of these device files. Switching saves your current setup and replaces those files, including custom fingerprint services. Other source files stay shared.
+A profile saves `config.env`, `src/module/`, `src/vendor/`, `src/framework/res/xml/power_profile.xml`, the two `values/custom.xml` files and disabled copies of these device files. Switching saves your current setup and replaces those files, including custom fingerprint services and custom values. Other source files stay shared.
 
 Builds, automatic installs and cleanup use only `out/<profile>/`. Renaming a profile moves its folder. Deleting a profile keeps its builds. Older shared outputs are left untouched. Unsafe filename characters are replaced and a numbered suffix avoids collisions. Use `./build.sh install --zip PATH` to select a specific ZIP.
 

@@ -57,6 +57,17 @@ do_backup() {
             backed_up=true
         fi
     done
+    local pair src_file dst_file
+    for pair in "src/framework/res/values/custom.xml:custom-framework.xml" \
+                "src/systemui/res/values/custom.xml:custom-systemui.xml"; do
+        src_file="${pair%%:*}"
+        dst_file="${pair#*:}"
+        if [ -f "$ROOT/$src_file" ]; then
+            cp "$ROOT/$src_file" "$BACKUP_DIR/$dst_file"
+            ok "Backed up $src_file"
+            backed_up=true
+        fi
+    done
     if has_vendor_files; then
         rm -rf "$BACKUP_DIR/vendor"
         cp -R "$VENDOR_DIR" "$BACKUP_DIR/vendor"
@@ -111,6 +122,15 @@ restore_templates() {
     if restore_from_release "src/module/sepolicy.rule" "$RECOVERIES_DIR/sepolicy.rule"; then
         ok "Restored: src/module/sepolicy.rule"
     fi
+
+    # custom.xml is tracked again with its template after a full clean; the
+    # user's own values were backed up in do_backup above.
+    local custom
+    for custom in src/framework/res/values/custom.xml src/systemui/res/values/custom.xml; do
+        if restore_from_release "$custom" "$RECOVERIES_DIR/_profile/$custom"; then
+            ok "Restored: $custom"
+        fi
+    done
     return 0
 }
 

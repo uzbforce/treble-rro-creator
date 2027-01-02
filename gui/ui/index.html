@@ -214,6 +214,8 @@
         <div class="files-quick" id="files-quick">
           <button type="button" data-jump="module/sepolicy.rule">SELinux rules</button>
           <button type="button" data-jump="vendor/etc/vintf/manifest">VINTF manifests</button>
+          <button type="button" data-jump="framework/res/values/custom.xml">Framework custom</button>
+          <button type="button" data-jump="systemui/res/values/custom.xml">SystemUI custom</button>
         </div>
 
         <div class="files-tree" id="files-tree" tabindex="0"></div>
@@ -222,7 +224,10 @@
           Click a folder to see what is inside it and make it the target for
           <b>Upload</b>, <b>Upload folder</b> and <b>New…</b>. Disabling keeps an
           item in place, greyed: it moves to <code>src/.disabled/</code>, so the
-          build stops seeing it and nothing is lost.
+          build stops seeing it and nothing is lost. Files marked
+          <b>generated</b> are rewritten by every build and open read-only; add
+          your own values to <code>values/custom.xml</code>, which is kept as
+          you write it.
         </p>
 
         <input type="file" id="files-input" multiple hidden>

@@ -171,6 +171,10 @@ so the window no longer opens on a list of files from some earlier run.
 - **Files** — the `src/` workspace, so placing a HAL never means leaving the
   window. The tree is exactly what the build reads: `framework/` and `systemui/`
   resources, `module/` scripts, the optional `vendor/` HAL tree and `webui/`.
+  Resource files the build rewrites from `config.env` carry a `generated`
+  badge and open read-only; put your own values in
+  `framework/res/values/custom.xml` or `systemui/res/values/custom.xml` (both
+  have a quick button above the tree and keep their content across builds).
 
   - **Placing files** — click a folder to open it in the right pane (what it
     holds, how big it is, what is disabled) and make it the upload target, then
@@ -414,6 +418,7 @@ run the app or `./build.sh` there. A WSL shell on a Windows folder would share
 | the update dot never turns green | the branch has no upstream, `git fetch` cannot reach the remote, or you are up to date — the dialog says which |
 | the window shows an older UI than `gui/` | the page is embedded in `gui/bin/treble-rro-creator-gui`, and the relink needs a C compiler for the window. The launcher says when it is starting a binary older than the sources — fix what the build reported, then run `./treble-rro-creator.sh --rebuild` |
 | a file looks greyed out in the Files tree | it is disabled: the row stays in place with a `disabled` badge while the file lives in `src/.disabled/`. **↺** puts it back |
+| a resource file shows a `generated` badge and Save/Disable/Delete are disabled | the build rewrites it from `config.env` on every build. Put your own values in that folder's `custom.xml` instead |
 | "that folder does not exist" after uploading | the target folder changed underneath the window (another program removed it) — press **↻** and pick it again |
 
 Command line options, for the cases where you want to pin something:

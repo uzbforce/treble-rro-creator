@@ -290,10 +290,12 @@ Two known snags, neither caused by your overlay:
   block. Leave that line alone (or fix it in its own PR) and make sure your own
   lines are in order.
 - If it reports that a resource does not exist in AOSP, `tests/knownKeys` is
-  missing an entry rather than the value being wrong. Either leave the key out
-  of the submission or keep it and add the comment the script prints ("I swear
-  it makes sense to set <key>, and I can completely explain why.") to that
-  values file. Several overlays in the repo do the same.
+  missing an entry rather than the value being wrong. The submission tree adds
+  the accepted comment ("I swear it makes sense to set <key>, and I can
+  completely explain why.") to the values file for names missing from
+  `stuff/scripts/data/treble-overlay-known-keys.txt`. Add it by hand only for a
+  resource you added to `custom.xml` yourself. Several overlays in the repo do
+  the same.
 
 ### 6. Build it the way the repo does (optional)
 
@@ -366,8 +368,11 @@ match property (that is why `Asus/Rog5_5s` is a single folder for the ROG 5 and
   overlays continuously; run their `tests/tests.sh` before opening the PR.
 - The repo's resource-name check (`tests/knownKeys`) is maintained by hand and
   is not complete — Doze-off's copy is ahead of upstream's but still missing
-  newer names (e.g. `config_radio_access_family`). A `Fatal:` about a resource
-  that demonstrably exists in AOSP is that, not a broken value.
+  newer names (e.g. `config_radio_access_family`). This project keeps a
+  snapshot in `stuff/scripts/data/treble-overlay-known-keys.txt` and adds the
+  accepted comment for names missing from it. Refresh the snapshot from a new
+  clone when the repo adds names; a `Fatal:` about a resource that demonstrably
+  exists in AOSP is that list, not a broken value.
 - Nothing checks a PR automatically on the Doze-off fork (no Actions runs), and
   there is no issue tracker to ask in: if the maintainer disagrees with the
   format or the values, the PR is closed. Pull requests are reviewed by hand,

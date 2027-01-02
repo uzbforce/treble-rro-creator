@@ -3,7 +3,7 @@
 # to; upstream TrebleDroid/vendor_hardware_overlay uses the same numbers), where
 # tests/tests.sh rejects a priority that another manifest already uses.
 #
-# Snapshot of the repo on 2026-10-20: every android:priority of a static
+# Snapshot of the repo on 2027-01-02: every android:priority of a static
 # overlay with android:targetPackage="android", deduplicated.
 #
 # Regenerate with the repo cloned next to this project:
@@ -54,6 +54,7 @@
 47
 48
 49
+50
 51
 53
 54
@@ -385,3 +386,4 @@
 8005
 8998
 9008
+9999
